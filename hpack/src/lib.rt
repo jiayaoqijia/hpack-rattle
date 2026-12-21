@@ -1,0 +1,23 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! HPACK, the header compression of HTTP/2 (RFC 7541), with the interface of the Rust crate `loona-hpack`.
+//!
+//! `specs/Rfc7541.antt` has the RFC as functions over lists of bytes. The contracts say that the decoder computes them,
+//! and that it reads back what the encoder writes.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod decoder;
+pub mod encoder;
+pub mod huffman;
+mod integer;
+mod table;
+mod tables;
+
+pub use decoder::Decoder;
+pub use encoder::Encoder;
+
+/// The maximum size of the dynamic table that HTTP/2 starts with
+pub(crate) const DEFAULT_TABLE_SIZE: usize = 4096;

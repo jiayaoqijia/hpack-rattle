@@ -1,0 +1,139 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the Huffman decoder does with its bits, in the words of the definition
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, bit_and, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from native.Bits use bit_and-two-pow-sub-one
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.hpack.specs.Internal use prefixed, tail
+from Rattle.hpack.specs.Lemmas.Huffman use
+    Starts, all_ones, code_sound, fill, no_padding, one_start, padding_is, take_end, take_none, take_symbol, window_long, window_short
+from Rattle.hpack.specs.Lemmas.Octets use Bytes, bytes-drop
+from Rattle.hpack.specs.Lemmas.Rows use rest_bits, two
+from Rattle.hpack.specs.Rfc7541 use code, code_length, huffman, is_padding
+
+-- The code's window of thirty bits
+abbrev pub Window : (count bits window : ℕ) → Type 0
+Window count bits window =
+    ((30 ≤ count) × (window ≡ bits / 2 ^ (count - 30)))
+    ⊎ ((count < 30) × (window ≡ (bits + 1) * 2 ^ (30 - count) % 2 ^ 64 - 1))
+
+short_most : (count bits : ℕ) → bits < 2 ^ count → count < 30 → (bits + 1) * 2 ^ (30 - count) ≤ 2 ^ 30
+short_most count bits below short =
+    let sum : count + (30 - count) ≡ 30 = omega short in
+    let whole : 2 ^ count * 2 ^ (30 - count) ≡ 2 ^ 30 =
+      sym (native.Nat.pow-add 2 count (30 - count)) ∙ ap (λ n. 2 ^ n) sum in
+    subst (λ n. (bits + 1) * 2 ^ (30 - count) ≤ n) whole (native.Nat.mul-le-mul_right (2 ^ (30 - count)) (omega below))
+
+pub short_least : (count bits : ℕ) → 1 ≤ (bits + 1) * 2 ^ (30 - count)
+short_least count bits =
+    let unit = two (30 - count) in
+    let least : 1 * 2 ^ (30 - count) ≤ (bits + 1) * 2 ^ (30 - count) = native.Nat.mul-le-mul_right (2 ^ (30 - count)) omega in
+    omega (least, unit)
+
+pub short_word : (count bits : ℕ) → bits < 2 ^ count → count < 30
+    → (bits + 1) * 2 ^ (30 - count) % 2 ^ 64 ≡ (bits + 1) * 2 ^ (30 - count)
+short_word count bits below short = omega (short_most count bits below short)
+
+pub window_below : (count bits window : ℕ) → bits < 2 ^ count → Window count bits window → window < 2 ^ 30
+window_below count bits window below (inl (long, is)) =
+    let sum : count ≡ 30 + (count - 30) = omega long in
+    let whole : 2 ^ count ≡ 2 ^ 30 * 2 ^ (count - 30) =
+      ap (λ n. 2 ^ n) sum ∙ native.Nat.pow-add 2 30 (count - 30) in
+    rw is ((native.Nat.div-lt_iff_lt-mul {x = bits} {y = 2 ^ 30} (two (count - 30))).1 (subst (λ n. bits < n) whole below))
+window_below count bits window below (inr (short, is)) =
+    omega (is, short_most count bits below short, short_least count bits)
+
+pub window_is : (count bits window l : ℕ) → bits < 2 ^ count → Window count bits window → l ≤ count → l ≤ 30
+    → window / 2 ^ (30 - l) ≡ bits / 2 ^ (count - l)
+window_is count bits window l below (inl (long, is)) fits small = rw is (window_long count bits l long small)
+window_is count bits window l below (inr (short, is)) fits small =
+    rw (is, short_word count bits below short) (window_short count bits l short fits)
+
+-- What `first_symbol` gives
+abbrev pub First : (window symbol length : ℕ) → Type 0
+First window symbol length =
+    (symbol < 257) × (code_length symbol ≡ length) × (1 ≤ length) × (length ≤ 30) × (code symbol ≡ window / 2 ^ (30 - length))
+
+pub starts : (count bits window symbol length : ℕ) → bits < 2 ^ count → Window count bits window → First window symbol length
+    → length ≤ count → Starts symbol count bits
+starts count bits window symbol length below w first fits =
+    (first.0, subst (λ n. n ≤ count) (sym first.1) fits,
+      ap (λ n. bits / 2 ^ (count - n)) first.1
+        ∙ sym (window_is count bits window length below w fits first.3) ∙ sym first.4)
+
+pub no_start : (count bits window symbol length : ℕ) → bits < 2 ^ count → Window count bits window → First window symbol length
+    → count < length → (s : ℕ) → Starts s count bits → ⊥
+no_start count bits window symbol length below w first long s it =
+    let size = (code_sound s it.0).1 in
+    let one : Starts s 30 window = (it.0, size, window_is count bits window (code_length s) below w it.1 size ∙ it.2) in
+    let other : Starts symbol 30 window =
+      (first.0, omega (first.1, first.3), ap (λ n. window / 2 ^ (30 - n)) first.1 ∙ sym first.4) in
+    let same : code_length s ≡ code_length symbol = ap code_length (one_start s symbol 30 window one other) in
+    omega (same, first.1, long, it.1)
+
+-- ---- The steps of the loops. `whole` is the value for the whole string.
+
+pub join : (text : List ℕ) (s : ℕ) (more : Option (List ℕ)) → prefixed text (prefixed [ s ] more) ≡ prefixed (text ++ [ s ]) more
+join text s None = refl
+join text s (Some rest) = ap Some (sym (append_assoc text [ s ] rest))
+
+pub nothing_yet : (more : Option (List ℕ)) → more ≡ prefixed [] more
+nothing_yet None = refl
+nothing_yet (Some rest) = refl
+
+pub filled : (count bits i x : ℕ) (buf : List ℕ) → get_elem? buf i ≡ Some x
+    → tail count bits (drop i buf) ≡ tail (count + 8) (bits * 256 + x) (drop (i + 1) buf)
+filled count bits i x buf is = rw (drop_next buf i is) (fill count bits x (drop (i + 1) buf))
+
+-- The bits that stay
+pub masked : (bits length count left mask : ℕ) → count ≤ 37 → left ≡ count - length → mask ≡ 1 * 2 ^ left % 2 ^ 64 - 1
+    → bit_and bits mask ≡ bits % 2 ^ (count - length)
+masked bits length count left mask small is mask_is =
+    let most : 2 ^ left ≤ 2 ^ 37 = native.Bits.two-pow-le-two-pow left 37 (omega (is, small)) in
+    let word : mask ≡ 2 ^ left - 1 = omega (mask_is, most) in
+    rw word (bit_and-two-pow-sub-one left bits) ∙ ap (λ n. bits % 2 ^ n) is
+
+pub word_of : (count : ℕ) → count ≤ 37 → 1 * 2 ^ count % 2 ^ 64 ≡ 2 ^ count
+word_of count small =
+    let most : 2 ^ count ≤ 2 ^ 37 = native.Bits.two-pow-le-two-pow count 37 small in omega most
+
+pub symbol_taken : (count bits symbol length i : ℕ) (buf text : List ℕ) → Bytes buf → Starts symbol count bits → symbol ≢ 256
+    → code_length symbol ≡ length → huffman buf ≡ prefixed text (tail count bits (drop i buf))
+    → huffman buf ≡ prefixed (text ++ [ symbol ]) (tail (count - length) (bits % 2 ^ (count - length)) (drop i buf))
+symbol_taken count bits symbol length i buf text all it other size whole =
+    whole ∙ rw (take_symbol symbol count bits (drop i buf) (bytes-drop i buf all) it other, size)
+      (join text symbol (tail (count - length) (bits % 2 ^ (count - length)) (drop i buf)))
+
+pub refused : (text : List ℕ) (whole more : Option (List ℕ)) → whole ≡ prefixed text more → more ≡ None → whole ≡ None
+refused text whole more is none = is ∙ rw none refl
+
+pub at_the_end : (count bits i : ℕ) (buf : List ℕ) → length buf ≤ i → ((s : ℕ) → Starts s count bits → ⊥)
+    → tail count bits (drop i buf) ≡ cond (is_padding count bits) (Some []) None
+at_the_end count bits i buf over never = rw (native.List.drop_of_length-le buf over) (take_none count bits never)
+
+pub done : (count bits i : ℕ) (buf text : List ℕ) → length buf ≤ i → ((s : ℕ) → Starts s count bits → ⊥)
+    → huffman buf ≡ prefixed text (tail count bits (drop i buf)) → is_padding count bits ≡ true
+    → huffman buf ≡ Some text
+done count bits i buf text over never whole pad =
+    whole ∙ rw (at_the_end count bits i buf over never, pad) (ap Some (append-nil text))
+
+pub not_done : (count bits i : ℕ) (buf text : List ℕ) → length buf ≤ i → ((s : ℕ) → Starts s count bits → ⊥)
+    → huffman buf ≡ prefixed text (tail count bits (drop i buf)) → is_padding count bits ≡ false
+    → huffman buf ≡ None
+not_done count bits i buf text over never whole pad = whole ∙ rw (at_the_end count bits i buf over never, pad) refl
+
+pub ended : (count bits i : ℕ) (buf text : List ℕ) → Bytes buf → Starts 256 count bits
+    → huffman buf ≡ prefixed text (tail count bits (drop i buf)) → huffman buf ≡ None
+ended count bits i buf text all it whole =
+    whole ∙ rw (take_end count bits (drop i buf) (bytes-drop i buf all) it) refl

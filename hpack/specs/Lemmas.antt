@@ -1,0 +1,11 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of the definition, for the proofs and for callers.
+
+pub mod Rows
+pub mod Octets
+pub mod Huffman
+pub mod Eviction
+pub mod Blocks
+pub mod Writing

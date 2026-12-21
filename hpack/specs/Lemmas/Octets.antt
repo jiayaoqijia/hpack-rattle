@@ -1,0 +1,61 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lists of bytes
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.hpack.specs.Rfc7541 use number
+from Rattle.hpack.specs.Lemmas.Rows use pow256
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes list = (i x : ℕ) → get_elem? list i ≡ Some x → x < 256
+
+pub bytes-tail : (b : ℕ) (rest : List ℕ) → Bytes (b ∷ rest) → Bytes rest
+bytes-tail b rest all i x is = all (suc i) x is
+
+pub bytes-head : (b : ℕ) (rest : List ℕ) → Bytes (b ∷ rest) → b < 256
+bytes-head b rest all = all 0 b refl
+
+pub bytes-drop : (n : ℕ) (list : List ℕ) → Bytes list → Bytes (drop n list)
+bytes-drop n list all i x is =
+    let inside = at_bound (drop n list) i is in
+    let there : get_or (drop n list) i 0 ≡ x = grind only (is, get_elem?-eq-get_or (drop n list) 0 {n = i} inside) in
+    let whole : n + i < length list = omega (inside, native.List.length-drop n list) in
+    all (n + i) x (get_elem?-eq-get_or list 0 {n = n + i} whole ∙ ap Some (sym (native.List.get_or-drop n list i 0) ∙ there))
+
+pub bytes-take : (n : ℕ) (list : List ℕ) → Bytes list → Bytes (take n list)
+bytes-take n list all i x is =
+    let inside = at_bound (take n list) i is in
+    let bound : i < n = grind only (inside, native.List.length-take n list) in
+    all i x (sym (at_take list n i bound) ∙ is)
+
+pub number_below : (octets : List ℕ) → Bytes octets → number octets < 256 ^ length octets
+unfolding number
+number_below [] _ = omega
+number_below (x ∷ rest) all =
+    let small = bytes-head x rest all in
+    let less = number_below rest (bytes-tail x rest all) in
+    let most : x * 256 ^ length rest ≤ 255 * 256 ^ length rest = native.Nat.mul-le-mul_right (256 ^ length rest) omega in
+    let power : 256 ^ length (x ∷ rest) ≡ 256 ^ length rest * 256 = native.Nat.pow-suc 256 (length rest) in
+    omega (less, most, power)
+
+pub number_bound : (octets : List ℕ) → Bytes octets → number octets < 2 ^ (8 * length octets)
+number_bound octets all = subst (λ p. number octets < p) (pow256 (length octets)) (number_below octets all)
+
+pub number_push : (octets : List ℕ) (x : ℕ) → number (octets ++ [ x ]) ≡ number octets * 256 + x
+unfolding number
+number_push [] x = omega
+number_push (y ∷ rest) x =
+    let ih = number_push rest x in
+    let size : length (rest ++ [ x ]) ≡ suc (length rest) = grind (lengths) in
+    rw (ih, size, native.Nat.pow-suc 256 (length rest)) omega

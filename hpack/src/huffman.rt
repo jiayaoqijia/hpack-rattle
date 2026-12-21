@@ -1,0 +1,153 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Huffman code for strings (section 5.2 and appendix B).
+
+use crate::tables::{CODES, ENDS, FIRSTS, LENGTHS, STARTS, SYMBOLS, WIDTHS};
+use std::fmt;
+
+/// Why octets aren't a string in the Huffman code
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HuffmanDecoderError {
+    /// More than seven bits are left after the last symbol.
+    PaddingTooLarge,
+    /// The bits that are left aren't the first ones of the code for the end of the string.
+    InvalidPadding,
+    /// The code for the end of the string is among the others.
+    EOSInString,
+}
+
+impl fmt::Display for HuffmanDecoderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HuffmanDecoderError::PaddingTooLarge => write!(f, "Padding too large"),
+            HuffmanDecoderError::InvalidPadding => write!(f, "Invalid padding"),
+            HuffmanDecoderError::EOSInString => write!(f, "EOS in string"),
+        }
+    }
+}
+
+impl std::error::Error for HuffmanDecoderError {}
+
+/// Decodes strings in the Huffman code.
+#[derive(Clone, Debug, Drop)]
+pub struct HuffmanDecoder {
+    _dummy: (),
+}
+
+impl HuffmanDecoder {
+    pub fn new() -> HuffmanDecoder {
+        HuffmanDecoder { _dummy: () }
+    }
+
+    /// The string that all of `buf` stands for
+    pub fn decode(&mut self, buf: &[u8]) -> Result<Vec<u8>, HuffmanDecoderError>
+        ensures decodes { (text : List ℕ) → result ≡ Ok text → specs.huffman buf.now ≡ Some text }
+        ensures refuses {
+            (e : types.huffman-HuffmanDecoderError) → result ≡ Err e → specs.huffman buf.now ≡ None
+        }
+    {
+        decode(buf)
+    }
+}
+
+/// The string that all of `buf` stands for
+pub(crate) fn decode(buf: &[u8]) -> Result<Vec<u8>, HuffmanDecoderError>
+    ensures decodes { (text : List ℕ) → result ≡ Ok text → specs.huffman buf.now ≡ Some text }
+    ensures refuses { (e : types.huffman-HuffmanDecoderError) → result ≡ Err e → specs.huffman buf.now ≡ None }
+{
+    let mut text = Vec::with_capacity(buf.len());
+    // The next `count` bits, as a number
+    let mut bits: u64 = 0;
+    let mut count: u32 = 0;
+    let mut i = 0;
+    'symbols: loop {
+        'fill: while count < 30 && i < buf.len() {
+            bits = bits * 256 + buf[i] as u64;
+            count += 8;
+            i += 1;
+        }
+        // Thirty bits, with ones after the end
+        let window = if count >= 30 {
+            bits >> (count - 30)
+        } else {
+            ((bits + 1) << (30 - count)) - 1
+        };
+        let (symbol, length) = first_symbol(window as u32);
+        if length > count {
+            break;
+        }
+        if symbol == 256 {
+            return Err(HuffmanDecoderError::EOSInString);
+        }
+        text.push(symbol as u8);
+        count -= length;
+        bits = bits & ((1u64 << count) - 1);
+    }
+    if count > 7 {
+        return Err(HuffmanDecoderError::PaddingTooLarge);
+    }
+    if bits + 1 != 1u64 << count {
+        return Err(HuffmanDecoderError::InvalidPadding);
+    }
+    Ok(text)
+}
+
+/// The symbol whose code is how these thirty bits begin, and the length of that code. No code is longer.
+#[inline(always)]
+fn first_symbol(window: u32) -> (u16, u32)
+    requires { window < 2 ^ 30 }
+    ensures {
+        (result.0 < 257) × (specs.code_length result.0 ≡ result.1) × (1 ≤ result.1) × (result.1 ≤ 30)
+        × (specs.code result.0 ≡ window / 2 ^ (30 - result.1))
+    }
+{
+    let mut row = 0;
+    'rows: while row < 20 && window >= ENDS[row] {
+        row += 1;
+    }
+    let length = WIDTHS[row] as u32;
+    let code = window >> (30 - length);
+    (SYMBOLS[STARTS[row] as usize + (code - FIRSTS[row]) as usize], length)
+}
+
+/// The string in the Huffman code. The Rust crate has no such function.
+pub fn encode(text: &[u8]) -> Vec<u8>
+    ensures is { specs.IsHuffman result text.now }
+    ensures reads_back { specs.huffman result ≡ Some text.now }
+{
+    let mut out = Vec::with_capacity(text.len());
+    encode_into(text, &mut out);
+    out
+}
+
+pub(crate) fn encode_into(text: &[u8], out: &mut Vec<u8>)
+    ensures { (octets : List ℕ) × (out.new ≡ out.old ++ octets) × specs.IsHuffman octets text.now }
+{
+    // The last `count` bits, which aren't written yet, as a number
+    let mut bits: u64 = 0;
+    let mut count: u32 = 0;
+    'symbols: for &symbol in text {
+        let length = LENGTHS[symbol as usize] as u32;
+        bits = (bits << length) + CODES[symbol as usize] as u64;
+        count += length;
+        'write: while count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+            bits = bits & ((1u64 << count) - 1);
+        }
+    }
+    if count > 0 {
+        let padding = 8 - count;
+        out.push((((bits + 1) << padding) - 1) as u8);
+    }
+}
+
+/// How many octets `encode` gives. It is only used to choose the shorter form, so no contract speaks of it.
+pub(crate) fn encoded_len(text: &[u8]) -> usize {
+    let mut bits: usize = 0;
+    for &symbol in text {
+        bits = bits.wrapping_add(LENGTHS[symbol as usize] as usize);
+    }
+    bits / 8 + (if bits % 8 == 0 { 0 } else { 1 })
+}

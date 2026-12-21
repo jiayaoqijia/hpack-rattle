@@ -1,0 +1,1534 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+pub mod Blocks
+pub mod Examples
+pub mod Indexing
+pub mod Integers
+pub mod Reading
+pub mod Rows
+pub mod Sending
+pub mod Writing
+
+from Rattle.hpack.crate.proofs.Integers use
+    carry, digits_next, in_prefix, integer-nil, last_digit, last_octet, low_bits, nested, no_more, nothing_left, other_octet, past_prefix, power_next
+from Rattle.hpack.specs.Internal use prefixed, tail, with_low
+from Rattle.hpack.specs use continued, digits, integer, integer_code
+use Rattle.hpack.crate.proofs.Rows as rows
+from Rattle.hpack.crate.proofs.Reading use
+    First, Window, done, ended, filled, masked, no_start, not_done, short_least, short_word, starts, symbol_taken, window_below, word_of
+from Rattle.hpack.specs.Lemmas.Huffman use Starts, all_ones, huffman_reads, no_padding, padding_is
+from Rattle.hpack.specs.Rfc7541 use code, code_length, is_padding
+from Rattle.hpack.crate.proofs.Writing use
+    Wrote, code_added, code_fits, finished, finished_even, octet_written, padding_fits
+use Rattle.hpack.crate.proofs.Writing as writing
+from Rattle.core.specs.Sequences.Slice use Gets
+use Rattle.hpack.crate.proofs.Indexing as indexing
+from Rattle.hpack.specs.Lemmas.Eviction use
+    entries_few, evicted_fits, evicted_last, evicted_none, evicted_small, evicted_stays, last_apart, size_append, size_cons, size_nil
+from Rattle.hpack.specs.Rfc7541 use Header, entry_size, evicted, table_size
+from Rattle.hpack.specs.Lemmas.Blocks use
+    after_fields, block_fails, block_step, fields_are, fields_no_name, fields_no_value, indexed_bad, indexed_is, indexed_none, is_added,
+    is_indexed, is_literal, is_update, name_known, name_none, name_string, name_unknown, string_bad_huffman, string_huffman,
+    string_no_length, string_plain, string_short, update_bad, update_is, update_none
+from Rattle.hpack.specs.Internal use Kept, fields
+from Rattle.hpack.specs.Rfc7541 use Context, entry, huffman, name, string
+use Rattle.hpack.crate.proofs.Blocks as blocks
+from Rattle.hpack.specs.Rfc7541 use representation, resized, size_update
+from Rattle.hpack.specs.Rfc7541 use inserted
+from Rattle.hpack.crate.proofs.Sending use
+    Sent, follows_first, follows_larger, follows_smaller, nothing_pending, one_update, sent_all, sent_header, two_updates
+from Rattle.hpack.specs.Lemmas.Writing use coded_read, plain_read, writes_index, writes_name, writes_new
+from Rattle.hpack.specs use Writes, max_integer
+from Rattle.hpack.specs.Tables use static_table
+from Rattle.core.specs.Traits.Clone use AreClones, Equal
+from Rattle.hpack.crate.needs use
+    encoder-encode_string-returns-then-len-len-goal, encoder-encode_string-returns-goal, encoder-impl-Encoder-header-returns-clause-code-goal, encoder-impl-Encoder-set_max_table_size-returns-clause-follows-goal, encoder-impl-Encoder-encode-headers-init-goal, encoder-impl-Encoder-encode-headers-preserved-goal, encoder-impl-Encoder-encode-returns-clause-reads_back-goal,
+    decoder-impl-Decoder-decode-octets-preserved-goal,
+    decoder-impl-Decoder-set_max_allowed_table_size-returns-goal, decoder-impl-Decoder-decode-octets-init-goal, decoder-impl-Decoder-decode-returns-in_err-index-clause-refuses-goal, decoder-impl-Decoder-decode-returns-in-None-clause-refuses-goal, decoder-impl-Decoder-decode-returns-in_err-name-clause-refuses-goal, decoder-impl-Decoder-decode-returns-then-not-at_start-clause-refuses-goal, decoder-impl-Decoder-decode-returns-in_err-max-clause-refuses-goal, decoder-impl-Decoder-decode-returns-then-max-limit-clause-refuses-goal, decoder-impl-Decoder-decode-returns-in_err-name-2-clause-refuses-goal, decoder-impl-Decoder-decode-returns-clause-decodes-goal, decoder-impl-Decoder-decode-returns-clause-refuses-goal,
+    decoder-decode_string-returns-in_err-len-clause-refuses-goal, decoder-decode_string-returns-then-len-len-clause-refuses-goal, decoder-decode_string-returns-then-buf-ge128-clause-reads-goal, decoder-decode_string-returns-then-buf-ge128-clause-refuses-goal, decoder-decode_string-returns-clause-reads-goal, decoder-impl-Decoder-literal-returns-in_err-index-clause-refuses-goal, decoder-impl-Decoder-literal-returns-in_err-name-clause-refuses-goal, decoder-impl-Decoder-literal-returns-in-None-clause-refuses-goal, decoder-impl-Decoder-literal-returns-in_err-value-clause-refuses-goal, decoder-impl-Decoder-literal-returns-clause-reads-goal, decoder-keep_copy-returns-then-not-takes-goal, decoder-keep_copy-returns-goal, decoder-keep-returns-then-not-takes-goal, decoder-keep-returns-goal,
+    table-impl-Table-new-invariant_of-result-goal, table-impl-Table-get-returns-then-index-eq0-clause-missing-goal, table-impl-Table-get-returns-then-index-len-clause-found-goal, table-impl-Table-get-returns-clause-found-goal, table-impl-Table-get-returns-clause-missing-goal, table-impl-Table-evict-overflow_add-size-in-Some-goal, table-impl-Table-evict-overflow_sub-size-goal, table-impl-Table-evict-entries-preserved-goal, table-impl-Table-evict-invariant_of-self-goal, table-impl-Table-evict-returns-goal, table-impl-Table-set_max-returns-goal, table-impl-Table-insert-invariant_of-self-goal, table-impl-Table-insert-returns-then-max-lt32-goal, table-impl-Table-insert-invariant_of-self-2-goal, table-impl-Table-insert-returns-goal, table-impl-Table-find-overflow_add-count-goal, table-impl-Table-find-overflow_add-i-goal,
+    huffman-encode_into-symbols-init-goal, huffman-encode_into-overflow_shl-bits-goal, huffman-encode_into-overflow_add-bits-goal, huffman-encode_into-write-init-goal, huffman-encode_into-cast-bits-2-goal, huffman-encode_into-overflow_sub-bits-goal, huffman-encode_into-write-preserved-goal, huffman-encode_into-overflow_sub-bits-then-count-gt0-goal, huffman-encode_into-cast-bits-then-count-gt0-goal, huffman-encode_into-returns-goal, huffman-encode-returns-clause-reads_back-goal,
+    huffman-decode-overflow_mul-bits-goal, huffman-decode-overflow_add-bits-goal, huffman-decode-fill-preserved-goal, huffman-decode-overflow_add-window-goal, huffman-decode-overflow_sub-window-else-count-ge30-2-goal, huffman-decode-cast-symbol-goal, huffman-decode-first_symbol-symbol-requires-goal, huffman-decode-returns-then-symbol-eq256-clause-refuses-goal, huffman-decode-overflow_sub-bits-goal, huffman-decode-symbols-preserved-goal, huffman-decode-returns-then-count-gt7-clause-refuses-goal, huffman-decode-returns-then-bits-count-clause-refuses-goal, huffman-decode-returns-clause-decodes-goal,
+    huffman-first_symbol-overflow_sub-code-2-goal, huffman-first_symbol-returns-goal, huffman-first_symbol-in_bounds-value-3-goal,
+    integer-decode_integer-returns-then-is_empty-clause-refuses-goal,
+    integer-decode_integer-returns-then-prefix-full-clause-reads-goal,
+    integer-decode_integer-returns-then-octet-lt128-clause-reads-goal,
+    integer-decode_integer-returns-then-i-eq5-clause-refuses-goal,
+    integer-decode_integer-octets-preserved-goal,
+    integer-decode_integer-returns-clause-refuses-goal,
+    encoder-encode_integer_into-digits-init-goal, encoder-encode_integer_into-digits-preserved-goal,
+    encoder-encode_integer_into-returns-goal, encoder-encode_integer_into-returns-then-value-full-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use Rattle.hpack.types
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use native.Bits
+use native.List
+use native.Nat
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_elements)
+
+-- ---- integer
+
+-- 2 ^ bits - 1, in the code's words
+full_is_ : (bits full space : ℕ) → space ≡ 2 ^ 64 → bits ≤ 8 → full ≡ (1 * 2 ^ bits) % space - 1 → full ≡ 2 ^ bits - 1
+full_is_ bits full space wide small is =
+    let bound : 2 ^ bits ≤ 2 ^ 8 = native.Nat.pow-le-pow_right omega small in
+    is ∙ rw wide (omega bound)
+
+pub integer-decode_integer-returns-then-is_empty-clause-refuses {𝓁} :
+    integer-decode_integer-returns-then-is_empty-clause-refuses-goal {𝓁}
+integer-decode_integer-returns-then-is_empty-clause-refuses known _ _ =
+    integer-nil known.args.prefix_size known.args.buf.now
+      (grind only (known.if-is_empty.is, known.is_empty.ensures.value))
+
+pub integer-decode_integer-returns-then-prefix-full-clause-reads {𝓁} :
+    integer-decode_integer-returns-then-prefix-full-clause-reads-goal {𝓁}
+integer-decode_integer-returns-then-prefix-full-clause-reads known it is =
+    let bits = known.args.prefix_size in
+    let full = full_is_ bits known.full.result _ known.wide_words.address_space known.requires.1 known.full.is in
+    let prefix = known.prefix.is ∙ low_bits bits known.element-buf.value known.full.result full in
+    let same : it ≡ (known.prefix.result, 1) = grind only is in
+    rw (same, prefix)
+      (in_prefix bits known.element-buf.value known.args.buf.now known.element-buf.is
+          (subst (λ p. p < 2 ^ bits - 1) prefix (subst (λ f. known.prefix.result < f) full known.if-prefix-full.is)),
+        omega, at_bound known.args.buf.now 0 known.element-buf.is)
+
+-- What has been read, in the words of the definition
+so_far : (bits first full i value scale : ℕ) (buf : List ℕ)
+    → full ≡ 2 ^ bits - 1 → get_elem? buf 0 ≡ Some first → full ≤ bit_and first full
+    → continued 4 (drop 1 buf) ≡ with_low value scale (continued (5 - i) (drop i buf))
+    → integer bits buf ≡ with_low full 1 (with_low value scale (continued (5 - i) (drop i buf)))
+so_far bits first full i value scale buf full_is first_is large read =
+    let past : 2 ^ bits - 1 ≤ first % 2 ^ bits =
+      subst (λ f. f ≤ first % 2 ^ bits) full_is (subst (λ p. full ≤ p) (low_bits bits first full full_is) large) in
+    past_prefix bits first buf first_is past ∙ rw (sym full_is, read) refl
+
+one_more : (i octet value scale : ℕ) (buf : List ℕ)
+    → i ≤ 4 → get_elem? buf i ≡ Some octet → 128 ≤ octet
+    → with_low value scale (continued (5 - i) (drop i buf))
+      ≡ with_low (value + octet % 128 * scale) (scale * 128) (continued (5 - (i + 1)) (drop (i + 1) buf))
+one_more i octet value scale buf small is large =
+    let left : 5 - i ≡ suc (5 - (i + 1)) = omega small in
+    rw (left, drop_next buf i is, other_octet (5 - (i + 1)) octet (drop (i + 1) buf) large)
+      (nested value scale (octet % 128) (continued (5 - (i + 1)) (drop (i + 1) buf)))
+
+pub integer-decode_integer-octets-preserved {𝓁} : integer-decode_integer-octets-preserved-goal {𝓁}
+integer-decode_integer-octets-preserved known =
+    let inv = known.octets.invariant in
+    let octet : known.octet.result ≡ known.element-buf-2.value = known.octet.is in
+    let more = one_more known.octets.i known.element-buf-2.value known.octets.value known.octets.scale
+      known.args.buf.now inv.1 known.element-buf-2.is (subst (λ o. 128 ≤ o) octet known.if-octet-lt128.is) in
+    rw (known.i.is, known.value.is, known.scale.is, octet)
+      (omega, omega (inv.1, known.i.is, known.if-i-eq5.is),
+        omega (at_bound known.args.buf.now known.octets.i known.element-buf-2.is),
+        rw (sym (power_next known.octets.i inv.0), inv.3) refl,
+        carry known.octets.value known.octets.scale known.element-buf-2.value inv.4,
+        inv.5 ∙ more)
+
+-- What was read before the loop, for each way that it ends
+begun : (bits first full space i value scale prefix : ℕ) (buf : List ℕ)
+    → space ≡ 2 ^ 64 → bits ≤ 8 → full ≡ (1 * 2 ^ bits) % space - 1 → get_elem? buf 0 ≡ Some first
+    → prefix ≡ bit_and first full → full ≤ prefix
+    → continued 4 (drop 1 buf) ≡ with_low value scale (continued (5 - i) (drop i buf))
+    → integer bits buf ≡ with_low full 1 (with_low value scale (continued (5 - i) (drop i buf)))
+begun bits first full space i value scale prefix buf wide small full_is first_is prefix_is large read =
+    so_far bits first full i value scale buf full_is' first_is (subst (λ p. full ≤ p) prefix_is large) read
+  where
+    full_is' : full ≡ 2 ^ bits - 1
+    full_is' = full_is_ bits full space wide small full_is
+
+last_sum : (full low scale octet value : ℕ) → octet < 128 → value ≡ low + octet % 128 * scale
+    → full + 1 * (low + scale * octet) ≡ full + value
+last_sum full low scale octet value small is =
+    let same : octet % 128 ≡ octet = omega small in
+    rw (is, same) omega
+
+pub integer-decode_integer-returns-then-octet-lt128-clause-reads {𝓁} :
+    integer-decode_integer-returns-then-octet-lt128-clause-reads-goal {𝓁}
+integer-decode_integer-returns-then-octet-lt128-clause-reads known it is =
+    let inv = known.octets.invariant in
+    let buf = known.args.buf.now in
+    let i = known.octets.i in
+    let octet = known.element-buf-2.value in
+    let small : octet < 128 = subst (λ o. o < 128) known.octet.is known.if-octet-lt128.is in
+    let start = begun known.args.prefix_size known.element-buf.value known.full.result _ i known.octets.value
+      known.octets.scale known.prefix.result buf known.wide_words.address_space known.requires.1 known.full.is
+      known.element-buf.is known.prefix.is known.if-prefix-full.is inv.5 in
+    let left : 5 - i ≡ suc (4 - i) = omega inv.1 in
+    let rest : continued (5 - i) (drop i buf) ≡ Some (octet, drop (i + 1) buf) =
+      rw (left, drop_next buf i known.element-buf-2.is) (last_octet (4 - i) octet (drop (i + 1) buf) small) in
+    let same : it ≡ (known.full.result + known.value.result, known.i.result) = grind only is in
+    let sum : known.full.result + 1 * (known.octets.value + known.octets.scale * octet)
+        ≡ known.full.result + known.value.result =
+      last_sum known.full.result known.octets.value known.octets.scale octet known.value.result small
+        (known.value.is ∙ rw known.octet.is refl) in
+    rw (same, known.i.is)
+      (start ∙ rw rest (ap (λ n. Some (n, drop (i + 1) buf)) sum), omega,
+        omega (at_bound buf i known.element-buf-2.is))
+
+pub integer-decode_integer-returns-then-i-eq5-clause-refuses {𝓁} :
+    integer-decode_integer-returns-then-i-eq5-clause-refuses-goal {𝓁}
+integer-decode_integer-returns-then-i-eq5-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let buf = known.args.buf.now in
+    let i = known.octets.i in
+    let more = one_more i known.element-buf-2.value known.octets.value known.octets.scale buf inv.1
+      known.element-buf-2.is (subst (λ o. 128 ≤ o) known.octet.is known.if-octet-lt128.is) in
+    let start = begun known.args.prefix_size known.element-buf.value known.full.result _ i known.octets.value
+      known.octets.scale known.prefix.result buf known.wide_words.address_space known.requires.1 known.full.is
+      known.element-buf.is known.prefix.is known.if-prefix-full.is inv.5 in
+    let none : 5 - (i + 1) ≡ 0 = omega (known.if-i-eq5.is, known.i.is) in
+    let ended : with_low (known.octets.value + known.element-buf-2.value % 128 * known.octets.scale)
+          (known.octets.scale * 128) (continued (5 - (i + 1)) (drop (i + 1) buf)) ≡ None =
+      rw (none, no_more (drop (i + 1) buf)) refl in
+    start ∙ ap (with_low known.full.result 1) (more ∙ ended)
+
+pub integer-decode_integer-returns-clause-refuses {𝓁} : integer-decode_integer-returns-clause-refuses-goal {𝓁}
+integer-decode_integer-returns-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let buf = known.args.buf.now in
+    let i = known.octets.i in
+    let start = begun known.args.prefix_size known.element-buf.value known.full.result _ i known.octets.value
+      known.octets.scale known.prefix.result buf known.wide_words.address_space known.requires.1 known.full.is
+      known.element-buf.is known.prefix.is known.if-prefix-full.is inv.5 in
+    let empty : length (drop i buf) ≡ 0 =
+      native.List.length-drop i buf ∙ omega (known.octets-test.is, known.len.ensures.value) in
+    start ∙ rw (nothing_left (5 - i) (drop i buf) empty) refl
+
+-- ---- encoder: integers
+
+pub encoder-encode_integer_into-digits-init {𝓁} : encoder-encode_integer_into-digits-init-goal {𝓁}
+encoder-encode_integer_into-digits-init known =
+    (9, omega (known.left.range, known.wide_words.address_space), refl)
+
+pub encoder-encode_integer_into-digits-preserved {𝓁} : encoder-encode_integer_into-digits-preserved-goal {𝓁}
+encoder-encode_integer_into-digits-preserved known =
+    let inv = known.digits.invariant in
+    let next = digits_next inv.0 known.digits.left known.digits-test.is inv.1 in
+    (next.0, subst (λ n. n < 128 ^ (next.0 + 1)) (sym known.left-2.is) next.1,
+      rw (known.push-3.ensures.value, known.left-2.is, append_assoc known.digits.writer _ (digits next.0 (known.digits.left / 128)))
+        (ap (λ all. known.digits.writer ++ all) (sym next.2) ∙ inv.2))
+
+-- The code of an integer, in the code's words
+code_small : (bits full flags lead value : ℕ) → full ≡ 2 ^ bits - 1 → flags ≡ lead / 2 ^ bits * 2 ^ bits → value < full
+    → integer_code bits (lead / 2 ^ bits * 2 ^ bits) value ≡ [ flags + value ]
+code_small bits full flags lead value full_is flags_is small =
+    let test : ltb value (2 ^ bits - 1) ≡ true = grind only (small, full_is) in
+    rw (test, flags_is) refl
+
+code_large : (bits full flags lead value : ℕ) → full ≡ 2 ^ bits - 1 → flags ≡ lead / 2 ^ bits * 2 ^ bits → full ≤ value
+    → integer_code bits (lead / 2 ^ bits * 2 ^ bits) value ≡ [ flags + full ] ++ digits 9 (value - full)
+code_large bits full flags lead value full_is flags_is large =
+    let test : ltb value (2 ^ bits - 1) ≡ false = grind only (large, full_is) in
+    rw (test, flags_is, full_is) refl
+
+flags_small : (lead power space : ℕ) → space ≡ 2 ^ 64 → lead < 2 ^ 8
+    → lead / power * power % space ≡ lead / power * power
+flags_small lead power space wide small =
+    let less : lead / power * power ≤ lead = native.Nat.div-mul-le_self lead power in
+    rw wide (omega (less, small))
+
+pub encoder-encode_integer_into-returns-then-value-full {𝓁} : encoder-encode_integer_into-returns-then-value-full-goal {𝓁}
+encoder-encode_integer_into-returns-then-value-full known low high =
+    let bits : known.if-prefix_size-ge8.bits ≡ known.args.prefix_size =
+      elim known.if-prefix_size-ge8.branch [
+        inl way ↦ way.bits-is ∙ omega (way.if-prefix_size-ge8.is, high)
+      | inr way ↦ way.bits-is ∙ way.bits.is
+      ] in
+    let wide = known.wide_words.address_space in
+    let full : known.full.result ≡ 2 ^ known.args.prefix_size - 1 =
+      full_is_ known.args.prefix_size known.full.result _ wide high
+        (subst (λ b. known.full.result ≡ (1 * 2 ^ b) % address_space known.target - 1) bits known.full.is) in
+    let flags = subst (λ b. known.flags.result ≡ known.args.leading_bits / 2 ^ b * 2 ^ b % address_space known.target) bits
+        known.flags.is
+      ∙ flags_small known.args.leading_bits (2 ^ known.args.prefix_size) _ wide known.ranges.leading_bits in
+    known.push.ensures.value
+    ∙ ap (λ code. known.args.writer.old ++ code)
+        (sym (code_small known.args.prefix_size known.full.result known.flags.result known.args.leading_bits
+          known.args.value full flags known.if-value-full.is))
+
+pub encoder-encode_integer_into-returns {𝓁} : encoder-encode_integer_into-returns-goal {𝓁}
+encoder-encode_integer_into-returns known low high =
+    let bits : known.if-prefix_size-ge8.bits ≡ known.args.prefix_size =
+      elim known.if-prefix_size-ge8.branch [
+        inl way ↦ way.bits-is ∙ omega (way.if-prefix_size-ge8.is, high)
+      | inr way ↦ way.bits-is ∙ way.bits.is
+      ] in
+    let wide = known.wide_words.address_space in
+    let full : known.full.result ≡ 2 ^ known.args.prefix_size - 1 =
+      full_is_ known.args.prefix_size known.full.result _ wide high
+        (subst (λ b. known.full.result ≡ (1 * 2 ^ b) % address_space known.target - 1) bits known.full.is) in
+    let flags = subst (λ b. known.flags.result ≡ known.args.leading_bits / 2 ^ b * 2 ^ b % address_space known.target) bits
+        known.flags.is
+      ∙ flags_small known.args.leading_bits (2 ^ known.args.prefix_size) _ wide known.ranges.leading_bits in
+    let inv = known.digits.invariant in
+    known.push-4.ensures.value
+    ∙ ap (λ all. known.digits.writer ++ all) (sym (last_digit inv.0 known.digits.left known.digits-test.is))
+    ∙ inv.2
+    ∙ rw (known.push-2.ensures.value, append_assoc known.args.writer.old [ known.flags.result + known.full.result ] _,
+        code_large known.args.prefix_size known.full.result known.flags.result known.args.leading_bits known.args.value
+          full flags known.if-value-full.is,
+        known.left.is) refl
+
+-- ---- huffman: one symbol
+
+pub huffman-first_symbol-overflow_sub-code-2 {𝓁} : huffman-first_symbol-overflow_sub-code-2-goal {𝓁}
+huffman-first_symbol-overflow_sub-code-2 known =
+    let it = rows.found_row {𝓁} known.rows.row known.args.window known.element-value.value known.length.result
+      known.element-value-3.value known.element-value-2.value known.code.result known.rows.invariant.0 known.requires
+      known.rows.invariant.1
+      (elim known.not-then-row-lt20.branch [
+        inl way ↦ inl way.if-row-lt20.is
+      | inr way ↦ inr (way.element-value.value, way.element-value.is, way.if-window.is)
+      ])
+      known.element-value.is known.length.is known.element-value-3.is known.element-value-2.is
+      known.code.is in
+    subst (λ n. known.element-value-3.value ≤ n) (sym it.0) it.1.not_below
+
+pub huffman-first_symbol-in_bounds-value-3 {𝓁} : huffman-first_symbol-in_bounds-value-3-goal {𝓁}
+huffman-first_symbol-in_bounds-value-3 known =
+    let it = rows.found_row {𝓁} known.rows.row known.args.window known.element-value.value known.length.result
+      known.element-value-3.value known.element-value-2.value known.code.result known.rows.invariant.0 known.requires
+      known.rows.invariant.1
+      (elim known.not-then-row-lt20.branch [
+        inl way ↦ inl way.if-row-lt20.is
+      | inr way ↦ inr (way.element-value.value, way.element-value.is, way.if-window.is)
+      ])
+      known.element-value.is known.length.is known.element-value-3.is known.element-value-2.is
+      known.code.is in
+    subst (λ n. known.element-value-2.value + (n - known.element-value-3.value) < 257) (sym it.0) it.1.inside
+
+pub huffman-first_symbol-returns {𝓁} : huffman-first_symbol-returns-goal {𝓁}
+huffman-first_symbol-returns known =
+    let it = rows.found_row {𝓁} known.rows.row known.args.window known.element-value.value known.length.result
+      known.element-value-3.value known.element-value-2.value known.code.result known.rows.invariant.0 known.requires
+      known.rows.invariant.1
+      (elim known.not-then-row-lt20.branch [
+        inl way ↦ inl way.if-row-lt20.is
+      | inr way ↦ inr (way.element-value.value, way.element-value.is, way.if-window.is)
+      ])
+      known.element-value.is known.length.is known.element-value-3.is known.element-value-2.is
+      known.code.is in
+    let its = it.1.symbol_is known.element-value-4.value
+      (subst (λ n. get_elem? (rows.symbols_of {𝓁}) (known.element-value-2.value + (n - known.element-value-3.value))
+          ≡ Some known.element-value-4.value) it.0 known.element-value-4.is) in
+    rw known.length.is (its.0, its.1, it.1.width_low, it.1.width_high, its.2)
+
+-- ---- huffman: decode
+
+-- Below thirty bits there is room for another octet.
+room : (count bits : ℕ) → bits < 2 ^ count → count < 30 → bits < 2 ^ 30
+room count bits below short =
+    let most : 2 ^ count ≤ 2 ^ 30 = native.Bits.two-pow-le-two-pow count 30 omega in omega (below, most)
+
+next_bits : (count bits x : ℕ) → bits < 2 ^ count → x < 2 ^ 8 → bits * 256 + x < 2 ^ (count + 8)
+next_bits count bits x below small =
+    rw (native.Nat.pow-add 2 count 8) (omega (below, small))
+
+pub huffman-decode-overflow_mul-bits {𝓁} : huffman-decode-overflow_mul-bits-goal {𝓁}
+huffman-decode-overflow_mul-bits known =
+    omega (room known.fill.count known.fill.bits known.fill.invariant.1 known.if-count-lt30.is)
+
+pub huffman-decode-overflow_add-bits {𝓁} : huffman-decode-overflow_add-bits-goal {𝓁}
+huffman-decode-overflow_add-bits known =
+    omega (room known.fill.count known.fill.bits known.fill.invariant.1 known.if-count-lt30.is, known.ranges-buf.value)
+
+pub huffman-decode-fill-preserved {𝓁} : huffman-decode-fill-preserved-goal {𝓁}
+huffman-decode-fill-preserved known =
+    let inv = known.fill.invariant in
+    let next = filled known.fill.count known.fill.bits known.fill.i known.element-buf.value known.args.buf.now
+      known.element-buf.is in
+    rw (known.bits.is, known.count.is, known.i.is)
+      (omega (at_bound known.args.buf.now known.fill.i known.element-buf.is),
+        next_bits known.fill.count known.fill.bits known.element-buf.value inv.1 known.ranges-buf.value,
+        omega known.if-count-lt30.is,
+        omega (inv.3, at_bound known.args.buf.now known.fill.i known.element-buf.is),
+        inv.4 ∙ ap (prefixed known.symbols.text) next)
+
+pub huffman-decode-overflow_add-window {𝓁} : huffman-decode-overflow_add-window-goal {𝓁}
+huffman-decode-overflow_add-window known =
+    omega (room known.fill.count known.fill.bits known.fill.invariant.1 known.if-count-ge30.is)
+
+pub huffman-decode-overflow_sub-window-else-count-ge30-2 {𝓁} : huffman-decode-overflow_sub-window-else-count-ge30-2-goal {𝓁}
+huffman-decode-overflow_sub-window-else-count-ge30-2 known =
+    rw (short_word known.fill.count known.fill.bits known.fill.invariant.1 known.if-count-ge30.is)
+      (short_least known.fill.count known.fill.bits)
+
+pub huffman-decode-cast-symbol {𝓁} : huffman-decode-cast-symbol-goal {𝓁}
+huffman-decode-cast-symbol known =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    omega (window_below known.fill.count known.fill.bits known.if-count-ge30.window inv.1 w)
+
+pub huffman-decode-first_symbol-symbol-requires {𝓁} : huffman-decode-first_symbol-symbol-requires-goal {𝓁}
+huffman-decode-first_symbol-symbol-requires known =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    window_below known.fill.count known.fill.bits known.if-count-ge30.window inv.1 w
+
+pub huffman-decode-returns-then-symbol-eq256-clause-refuses {𝓁} : huffman-decode-returns-then-symbol-eq256-clause-refuses-goal {𝓁}
+huffman-decode-returns-then-symbol-eq256-clause-refuses known _ _ =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    let it = starts known.fill.count known.fill.bits known.if-count-ge30.window known.first_symbol-symbol.result.0
+      known.first_symbol-symbol.result.1 inv.1 w known.first_symbol-symbol.ensures.value known.if-length-count.is in
+    ended known.fill.count known.fill.bits known.fill.i known.args.buf.now known.symbols.text known.ranges.buf-items
+      (subst (λ s. Starts s known.fill.count known.fill.bits) known.if-symbol-eq256.is it) inv.4
+
+pub huffman-decode-overflow_sub-bits {𝓁} : huffman-decode-overflow_sub-bits-goal {𝓁}
+huffman-decode-overflow_sub-bits known =
+    let small : known.count.result ≤ 37 = omega (known.count.is, known.fill.invariant.2) in
+    rw (word_of known.count.result small) (native.Bits.two-pow-pos known.count.result)
+
+pub huffman-decode-symbols-preserved {𝓁} : huffman-decode-symbols-preserved-goal {𝓁}
+huffman-decode-symbols-preserved known =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    let it = starts known.fill.count known.fill.bits known.if-count-ge30.window known.first_symbol-symbol.result.0
+      known.first_symbol-symbol.result.1 inv.1 w known.first_symbol-symbol.ensures.value known.if-length-count.is in
+    let length_ = known.first_symbol-symbol.result.1 in
+    let left : known.bits.result ≡ known.fill.bits % 2 ^ (known.fill.count - length_) =
+      known.bits.is ∙ masked known.fill.bits length_ known.fill.count known.count.result _ inv.2 known.count.is refl in
+    rw (left, known.count.is, known.push.ensures.value)
+      (inv.0, native.Nat.mod-lt known.fill.bits (native.Bits.two-pow-pos (known.fill.count - length_)), omega inv.2,
+        symbol_taken known.fill.count known.fill.bits known.first_symbol-symbol.result.0 length_ known.fill.i
+          known.args.buf.now known.symbols.text known.ranges.buf-items it known.if-symbol-eq256.is
+          known.first_symbol-symbol.ensures.value.1 inv.4)
+
+pub huffman-decode-returns-then-count-gt7-clause-refuses {𝓁} : huffman-decode-returns-then-count-gt7-clause-refuses-goal {𝓁}
+huffman-decode-returns-then-count-gt7-clause-refuses known _ _ =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    let never = no_start known.fill.count known.fill.bits known.if-count-ge30.window known.first_symbol-symbol.result.0
+      known.first_symbol-symbol.result.1 inv.1 w known.first_symbol-symbol.ensures.value known.if-length-count.is in
+    let over : length known.args.buf.now ≤ known.fill.i =
+      elim known.not-then-count-lt30.branch [
+        inl way ↦ absurd (omega (way.if-count-lt30.is, known.if-length-count.is, known.first_symbol-symbol.ensures.value.3))
+      | inr way ↦ omega (way.if-i-len.is, way.len-then-count-lt30.ensures.value)
+      ] in
+    not_done known.fill.count known.fill.bits known.fill.i known.args.buf.now known.symbols.text over never inv.4
+      (no_padding known.fill.count known.fill.bits (λ small _. omega (small, known.if-count-gt7.is)))
+
+pub huffman-decode-returns-then-bits-count-clause-refuses {𝓁} : huffman-decode-returns-then-bits-count-clause-refuses-goal {𝓁}
+huffman-decode-returns-then-bits-count-clause-refuses known _ _ =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    let never = no_start known.fill.count known.fill.bits known.if-count-ge30.window known.first_symbol-symbol.result.0
+      known.first_symbol-symbol.result.1 inv.1 w known.first_symbol-symbol.ensures.value known.if-length-count.is in
+    let over : length known.args.buf.now ≤ known.fill.i =
+      elim known.not-then-count-lt30.branch [
+        inl way ↦ absurd (omega (way.if-count-lt30.is, known.if-length-count.is, known.first_symbol-symbol.ensures.value.3))
+      | inr way ↦ omega (way.if-i-len.is, way.len-then-count-lt30.ensures.value)
+      ] in
+    not_done known.fill.count known.fill.bits known.fill.i known.args.buf.now known.symbols.text over never inv.4
+      (no_padding known.fill.count known.fill.bits (λ _ ones.
+        known.if-bits-count.is (ones ∙ sym (word_of known.fill.count inv.2))))
+
+pub huffman-decode-returns-clause-decodes {𝓁} : huffman-decode-returns-clause-decodes-goal {𝓁}
+huffman-decode-returns-clause-decodes known text is =
+    let w : Window known.fill.count known.fill.bits known.if-count-ge30.window =
+      elim known.if-count-ge30.branch [
+        inl way ↦ inl (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      | inr way ↦ inr (way.if-count-ge30.is, way.window-is ∙ way.window.is)
+      ] in
+    let inv = known.fill.invariant in
+    let never = no_start known.fill.count known.fill.bits known.if-count-ge30.window known.first_symbol-symbol.result.0
+      known.first_symbol-symbol.result.1 inv.1 w known.first_symbol-symbol.ensures.value known.if-length-count.is in
+    let over : length known.args.buf.now ≤ known.fill.i =
+      elim known.not-then-count-lt30.branch [
+        inl way ↦ absurd (omega (way.if-count-lt30.is, known.if-length-count.is, known.first_symbol-symbol.ensures.value.3))
+      | inr way ↦ omega (way.if-i-len.is, way.len-then-count-lt30.ensures.value)
+      ] in
+    let same : known.symbols.text ≡ text = grind only is in
+    done known.fill.count known.fill.bits known.fill.i known.args.buf.now known.symbols.text over never inv.4
+      (padding_is known.fill.count known.fill.bits (omega known.if-count-gt7.is)
+        (known.if-bits-count.is ∙ word_of known.fill.count inv.2))
+    ∙ ap Some same
+
+-- ---- huffman: encode
+
+pub huffman-encode_into-symbols-init {𝓁} : huffman-encode_into-symbols-init-goal {𝓁}
+huffman-encode_into-symbols-init known =
+    (omega, rw known.into_iter.ensures.value (writing.begun known.args.out.old known.args.text.now))
+
+pub huffman-encode_into-overflow_shl-bits {𝓁} : huffman-encode_into-overflow_shl-bits-goal {𝓁}
+huffman-encode_into-overflow_shl-bits known =
+    let length_ : known.length.result ≡ code_length known.in-Some.field-0.now =
+      known.length.is ∙ (rows.length_at {𝓁} known.in-Some.field-0.now known.element-value.value known.ranges-symbol.symbol
+        known.element-value.is) in
+    let inv = known.symbols.invariant in
+    let fits = code_fits known.symbols.count known.symbols.bits known.in-Some.field-0.now known.ranges-symbol.symbol inv.0 inv.1.6 in
+    omega (length_, fits.0)
+
+pub huffman-encode_into-overflow_add-bits {𝓁} : huffman-encode_into-overflow_add-bits-goal {𝓁}
+huffman-encode_into-overflow_add-bits known =
+    let byte = known.ranges-symbol.symbol in
+    let its = rows.code_at {𝓁} known.in-Some.field-0.now known.element-value-2.value known.element-value.value byte
+      known.element-value-2.is known.element-value.is in
+    let length_ : known.length.result ≡ code_length known.in-Some.field-0.now =
+      known.length.is ∙ (rows.length_at {𝓁} known.in-Some.field-0.now known.element-value.value known.ranges-symbol.symbol
+        known.element-value.is) in
+    let inv = known.symbols.invariant in
+    let fits = code_fits known.symbols.count known.symbols.bits known.in-Some.field-0.now known.ranges-symbol.symbol inv.0 inv.1.6 in
+    rw (length_, its.0, fits.1) fits.2
+
+pub huffman-encode_into-write-init {𝓁} : huffman-encode_into-write-init-goal {𝓁}
+huffman-encode_into-write-init known =
+    let byte = known.ranges-symbol.symbol in
+    let its = rows.code_at {𝓁} known.in-Some.field-0.now known.element-value-2.value known.element-value.value byte
+      known.element-value-2.is known.element-value.is in
+    let length_ : known.length.result ≡ code_length known.in-Some.field-0.now =
+      known.length.is ∙ (rows.length_at {𝓁} known.in-Some.field-0.now known.element-value.value known.ranges-symbol.symbol
+        known.element-value.is) in
+    let inv = known.symbols.invariant in
+    let fits = code_fits known.symbols.count known.symbols.bits known.in-Some.field-0.now known.ranges-symbol.symbol inv.0 inv.1.6 in
+    let taken : known.symbols.symbols-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let more = code_added known.args.out.old known.symbols.out known.args.text.now known.borrow-next.new known.symbols.count
+      known.symbols.bits known.in-Some.field-0.now byte
+      (subst (λ l. Wrote known.args.out.old known.symbols.out known.args.text.now l known.symbols.count known.symbols.bits)
+        taken inv.1) in
+    rw (known.count.is, known.bits.is, length_, its.0, fits.1) (omega (inv.0, fits.0), more)
+
+pub huffman-encode_into-cast-bits-2 {𝓁} : huffman-encode_into-cast-bits-2-goal {𝓁}
+huffman-encode_into-cast-bits-2 known =
+    let inv = known.write.invariant in
+    let step = octet_written known.args.out.old known.write.out known.args.text.now known.borrow-next.new known.write.count
+      known.write.bits known.write-test.is inv.1 in
+    rw known.count-2.is step.0
+
+pub huffman-encode_into-overflow_sub-bits {𝓁} : huffman-encode_into-overflow_sub-bits-goal {𝓁}
+huffman-encode_into-overflow_sub-bits known =
+    let small : known.count-2.result ≤ 37 = omega (known.count-2.is, known.write.invariant.0) in
+    rw (word_of known.count-2.result small) (native.Bits.two-pow-pos known.count-2.result)
+
+pub huffman-encode_into-write-preserved {𝓁} : huffman-encode_into-write-preserved-goal {𝓁}
+huffman-encode_into-write-preserved known =
+    let inv = known.write.invariant in
+    let step = octet_written known.args.out.old known.write.out known.args.text.now known.borrow-next.new known.write.count
+      known.write.bits known.write-test.is inv.1 in
+    let left : known.bits-2.result ≡ known.write.bits % 2 ^ (known.write.count - 8) =
+      known.bits-2.is ∙ masked known.write.bits 8 known.write.count known.count-2.result _ inv.0 known.count-2.is refl in
+    rw (left, known.push.ensures.value, known.count-2.is) (omega inv.0, step.1)
+
+pub huffman-encode_into-overflow_sub-bits-then-count-gt0 {𝓁} : huffman-encode_into-overflow_sub-bits-then-count-gt0-goal {𝓁}
+huffman-encode_into-overflow_sub-bits-then-count-gt0 known =
+    let inv = known.symbols.invariant in
+    let fits = padding_fits known.symbols.count known.symbols.bits known.padding.result known.padding.is inv.0 inv.1.6 in
+    rw fits.0 fits.1
+
+pub huffman-encode_into-cast-bits-then-count-gt0 {𝓁} : huffman-encode_into-cast-bits-then-count-gt0-goal {𝓁}
+huffman-encode_into-cast-bits-then-count-gt0 known =
+    let inv = known.symbols.invariant in
+    let fits = padding_fits known.symbols.count known.symbols.bits known.padding.result known.padding.is inv.0 inv.1.6 in
+    rw fits.0 (omega (fits.1, fits.2))
+
+pub huffman-encode_into-returns {𝓁} : huffman-encode_into-returns-goal {𝓁}
+huffman-encode_into-returns known =
+    let inv = known.symbols.invariant in
+    let none : known.symbols.symbols-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let all = subst (λ l. Wrote known.args.out.old known.symbols.out known.args.text.now l known.symbols.count known.symbols.bits)
+        none inv.1 in
+    elim known.if-count-gt0.branch [
+      inl way ↦
+        let fits = padding_fits known.symbols.count known.symbols.bits way.padding.result way.padding.is inv.0 inv.1.6 in
+        rw (way.push-then-count-gt0.ensures.value, fits.0)
+          (finished known.args.out.old known.symbols.out known.args.text.now known.symbols.count known.symbols.bits
+            way.if-count-gt0.is inv.0 all)
+    | inr way ↦
+        rw way.end-out
+          (finished_even known.args.out.old known.symbols.out known.args.text.now known.symbols.count known.symbols.bits
+            way.if-count-gt0.is all)
+    ]
+
+pub huffman-encode-returns-clause-reads_back {𝓁} : huffman-encode-returns-clause-reads_back-goal {𝓁}
+huffman-encode-returns-clause-reads_back known =
+    let it = known.encode_into.ensures.value in
+    let same : known.borrow-encode_into.new ≡ it.0 = it.1 ∙ rw known.with_capacity-out.ensures.value refl in
+    rw same (huffman_reads it.0 known.args.text.now known.ranges.text-items it.2)
+
+-- ---- table
+
+pub table-impl-Table-new-invariant_of-result {𝓁} : table-impl-Table-new-invariant_of-result-goal {𝓁}
+table-impl-Table-new-invariant_of-result known =
+    rw known.new.ensures.value (record { counted = sym size_nil; fits = omega })
+
+pub table-impl-Table-get-returns-then-index-eq0-clause-missing {𝓁} : table-impl-Table-get-returns-then-index-eq0-clause-missing-goal {𝓁}
+table-impl-Table-get-returns-then-index-eq0-clause-missing known _ =
+    indexing.no_index {𝓁} known.args.self.now.table known.args.index known.if-index-eq0.is
+
+pub table-impl-Table-get-returns-then-index-len-clause-found {𝓁} : table-impl-Table-get-returns-then-index-len-clause-found-goal {𝓁}
+table-impl-Table-get-returns-then-index-len-clause-found known it is =
+    let same : known.element-value.value ≡ it = grind only is in
+    rw (sym same) (indexing.static_entry {𝓁} known.args.self.now.table known.args.index known.element-value.value
+      known.if-index-eq0.is known.element-value.is)
+
+pub table-impl-Table-get-returns-clause-found {𝓁} : table-impl-Table-get-returns-clause-found-goal {𝓁}
+table-impl-Table-get-returns-clause-found known it is =
+    let large : 61 < known.args.index =
+      subst (λ n. n < known.args.index) (known.len.ensures.value ∙ indexing.code_length_is {𝓁}) known.if-index-len.is in
+    let table_is : known.args.self.now.table ≡ known.fields_of-self.entries = ap (λ c. c.table) known.fields_of-self.is in
+    elim known.match-get.branch [
+      inl way ↦
+        let place = subst (λ r. Gets (known.args.index - 1 - known.len-2.result < length known.fields_of-self.entries)
+          (λ x. get_elem? known.fields_of-self.entries (known.args.index - 1 - known.len-2.result) ≡ Some x.now) r)
+          way.in-Some.is known.get.ensures.value in
+        let same : it ≡ (way.as_slice.result, way.as_slice-in-Some.result) = grind only (way.value-is, is) in
+        rw (same, table_is, way.as_slice.ensures.value, way.as_slice-in-Some.ensures.value)
+          (indexing.got {𝓁} known.fields_of-self.entries known.args.index (known.args.index - 1 - known.len-2.result)
+            way.in-Some.field-0.now large (ap (λ n. known.args.index - 1 - n) (known.len-2.ensures.value ∙ indexing.code_length_is {𝓁})) place.1)
+    | inr way ↦ absurd (grind only (way.value-is, is))
+    ]
+
+pub table-impl-Table-get-returns-clause-missing {𝓁} : table-impl-Table-get-returns-clause-missing-goal {𝓁}
+table-impl-Table-get-returns-clause-missing known is =
+    let large : 61 < known.args.index =
+      subst (λ n. n < known.args.index) (known.len.ensures.value ∙ indexing.code_length_is {𝓁}) known.if-index-len.is in
+    let table_is : known.args.self.now.table ≡ known.fields_of-self.entries = ap (λ c. c.table) known.fields_of-self.is in
+    elim known.match-get.branch [
+      inl way ↦ absurd (grind only (way.value-is, is))
+    | inr way ↦
+        let out = subst (λ r. Gets (known.args.index - 1 - known.len-2.result < length known.fields_of-self.entries)
+          (λ x. get_elem? known.fields_of-self.entries (known.args.index - 1 - known.len-2.result) ≡ Some x.now) r)
+          way.in-None.is known.get.ensures.value in
+        rw table_is
+          (indexing.got_none {𝓁} known.fields_of-self.entries known.args.index (known.args.index - 1 - known.len-2.result) large
+            (ap (λ n. known.args.index - 1 - n) (known.len-2.ensures.value ∙ indexing.code_length_is {𝓁})) out)
+    ]
+
+-- The entry that the loop takes from the end
+popped : (table rest : List Header) (size name_len value_len : ℕ) (got_ : Option Header) (last : Header)
+    → size ≡ table_size table → got_ ≡ get_elem? table (length table - 1) → rest ≡ take (length table - 1) table
+    → got_ ≡ Some last → name_len ≡ length last.0 → value_len ≡ length last.1
+    → (table ≡ rest ++ [ last ]) × (size ≡ table_size rest + (name_len + value_len + 32))
+popped table rest size name_len value_len got_ last size_is got_is rest_is some_ name_is value_is =
+    let whole : table ≡ rest ++ [ last ] =
+      last_apart table last (sym got_is ∙ some_) ∙ ap (λ t. t ++ [ last ]) (sym rest_is) in
+    (whole, size_is ∙ ap table_size whole ∙ size_append rest last ∙ rw (name_is, value_is) refl)
+
+pub table-impl-Table-evict-overflow_add-size-in-Some {𝓁} : table-impl-Table-evict-overflow_add-size-in-Some-goal {𝓁}
+table-impl-Table-evict-overflow_add-size-in-Some known =
+    let inv = known.entries.invariant in
+    let it = popped known.entries.self-entries known.borrow-pop_back.new known.entries.self-size known.len.result
+      known.len-in-Some.result known.pop_back.result known.in-Some.field-0 inv.0 known.pop_back.ensures.last
+      known.pop_back.ensures.rest known.in-Some.is known.len.ensures.value known.len-in-Some.ensures.value in
+    omega (it.1, known.ranges-entries.self-size)
+
+pub table-impl-Table-evict-overflow_sub-size {𝓁} : table-impl-Table-evict-overflow_sub-size-goal {𝓁}
+table-impl-Table-evict-overflow_sub-size known =
+    let inv = known.entries.invariant in
+    let it = popped known.entries.self-entries known.borrow-pop_back.new known.entries.self-size known.len.result
+      known.len-in-Some.result known.pop_back.result known.in-Some.field-0 inv.0 known.pop_back.ensures.last
+      known.pop_back.ensures.rest known.in-Some.is known.len.ensures.value known.len-in-Some.ensures.value in
+    omega it.1
+
+pub table-impl-Table-evict-entries-preserved {𝓁} : table-impl-Table-evict-entries-preserved-goal {𝓁}
+table-impl-Table-evict-entries-preserved known =
+    let inv = known.entries.invariant in
+    let it = popped known.entries.self-entries known.borrow-pop_back.new known.entries.self-size known.len.result
+      known.len-in-Some.result known.pop_back.result known.in-Some.field-0 inv.0 known.pop_back.ensures.last
+      known.pop_back.ensures.rest known.in-Some.is known.len.ensures.value known.len-in-Some.ensures.value in
+    (omega it.1,
+      sym (evicted_last known.args.room known.borrow-pop_back.new known.in-Some.field-0
+        (subst (λ n. known.args.room < n) (inv.0 ∙ ap table_size it.0) known.entries-test.is))
+      ∙ ap (evicted known.args.room) (sym it.0) ∙ inv.1,
+      omega inv.2)
+
+-- Nothing is left to take only if the table is empty.
+none_left : (table rest : List Header) (size room : ℕ) (got_ : Option Header) → size ≡ table_size table → room < size
+    → got_ ≡ get_elem? table (length table - 1) → got_ ≡ None → ⊥
+none_left [] rest size room got_ size_is large _ _ = omega (size_is, large, size_nil)
+none_left (header ∷ more) rest size room got_ _ _ got_is none =
+    let it = has_some (header ∷ more) (length (header ∷ more) - 1) omega in
+    absurd (cc only (it.1, got_is, none))
+
+pub table-impl-Table-evict-invariant_of-self {𝓁} : table-impl-Table-evict-invariant_of-self-goal {𝓁}
+table-impl-Table-evict-invariant_of-self known =
+    let inv = known.entries.invariant in
+    let same : known.after-entries.self-entries ≡ known.entries.self-entries =
+      elim known.after-entries.branch [
+        inl way ↦ absurd (none_left known.entries.self-entries way.borrow-pop_back.new known.entries.self-size known.args.room
+          way.pop_back.result inv.0 way.entries-test.is way.pop_back.ensures.last way.in-None.is)
+      | inr way ↦ way.self-entries-is
+      ] in
+    record { counted = inv.0 ∙ ap table_size (sym same); fits = inv.2 }
+
+pub table-impl-Table-evict-returns {𝓁} : table-impl-Table-evict-returns-goal {𝓁}
+table-impl-Table-evict-returns known =
+    let inv = known.entries.invariant in
+    let same : known.after-entries.self-entries ≡ known.entries.self-entries =
+      elim known.after-entries.branch [
+        inl way ↦ absurd (none_left known.entries.self-entries way.borrow-pop_back.new known.entries.self-size known.args.room
+          way.pop_back.result inv.0 way.entries-test.is way.pop_back.ensures.last way.in-None.is)
+      | inr way ↦ way.self-entries-is
+      ] in
+    let small : known.entries.self-size ≤ known.args.room =
+      elim known.after-entries.branch [
+        inl way ↦ absurd (none_left known.entries.self-entries way.borrow-pop_back.new known.entries.self-size known.args.room
+          way.pop_back.result inv.0 way.entries-test.is way.pop_back.ensures.last way.in-None.is)
+      | inr way ↦ way.entries-test.is
+      ] in
+    let fits : table_size known.entries.self-entries ≤ known.args.room = subst (λ n. n ≤ known.args.room) inv.0 small in
+    rw (known.end-self, known.fields_of-self.is, same)
+      (refl, sym (evicted_small known.args.room known.entries.self-entries fits) ∙ inv.1, fits)
+
+pub table-impl-Table-set_max-returns {𝓁} : table-impl-Table-set_max-returns-goal {𝓁}
+table-impl-Table-set_max-returns known =
+    elim known.if-max-max.branch [
+      inl way ↦
+        let entries_is : known.fields_of-self-2.entries ≡ evicted known.args.max known.args.self.old.table =
+          sym (ap (λ c. c.table) known.fields_of-self-2.is) ∙ ap (λ c. c.table) way.self-is ∙ way.evict.ensures.value.1 in
+        known.end-self ∙ rw entries_is refl
+    | inr way ↦
+        let same : known.fields_of-self-2.entries ≡ known.args.self.old.table =
+          sym (ap (λ c. c.table) known.fields_of-self-2.is) ∙ ap (λ c. c.table) way.self-is in
+        let first = known.invariant_of-self in
+        let small : table_size known.args.self.old.table ≤ known.args.max =
+          rw known.fields_of-self.is (omega (first.counted, first.fits, way.if-max-max.is)) in
+        known.end-self ∙ rw (same, evicted_small known.args.max known.args.self.old.table small) refl
+    ]
+
+pub table-impl-Table-insert-invariant_of-self {𝓁} : table-impl-Table-insert-invariant_of-self-goal {𝓁}
+table-impl-Table-insert-invariant_of-self known =
+    rw known.clear.ensures.value (record { counted = sym size_nil; fits = omega })
+
+pub table-impl-Table-insert-returns-then-max-lt32 {𝓁} : table-impl-Table-insert-returns-then-max-lt32-goal {𝓁}
+table-impl-Table-insert-returns-then-max-lt32 known =
+    let large : known.fields_of-self.max < entry_size (known.args.name, known.args.value) =
+      elim known.after-if-len-max-2.branch [
+        inl way ↦ elim way.after-if-len-max-3.branch [
+          inl w ↦ omega (w.if-len-max.is, known.len.ensures.value)
+        | inr w ↦ omega (w.if-len-max.is, known.len.ensures.value, w.if-len-max-else-len-max.is, w.len-else-len-max.ensures.value,
+            w.len-else-len-max-2.ensures.value)
+        ]
+      | inr way ↦ omega (way.if-len-max.is, known.len.ensures.value, way.if-len-max-else-len-max.is,
+          way.len-else-len-max.ensures.value, way.len-else-len-max-2.ensures.value, way.if-max-lt32.is,
+          way.len-else-len-max-3.ensures.value, way.len-else-len-max-4.ensures.value)
+      ] in
+    rw (known.end-self, known.fields_of-self.is, known.clear.ensures.value,
+        evicted_none known.fields_of-self.max (known.args.name, known.args.value) known.fields_of-self.entries large) refl
+
+pub table-impl-Table-insert-invariant_of-self-2 {𝓁} : table-impl-Table-insert-invariant_of-self-2-goal {𝓁}
+table-impl-Table-insert-invariant_of-self-2 known =
+    let header : Header = (known.args.name, known.args.value) in
+    let size : known.size.result ≡ entry_size header =
+      omega (known.size.is, known.len-2.ensures.value, known.len-3.ensures.value) in
+    let fits : entry_size header ≤ known.fields_of-self.max =
+      omega (known.if-len-max.is, known.len.ensures.value, known.if-len-max-else-len-max.is,
+        known.len-else-len-max.ensures.value, known.len-else-len-max-2.ensures.value, known.if-max-lt32.is,
+        known.len-else-len-max-3.ensures.value, known.len-else-len-max-4.ensures.value) in
+    let it = known.evict.ensures.value in
+    let max_is : known.fields_of-self-2.max ≡ known.fields_of-self.max =
+      sym (ap (λ c. c.max) known.fields_of-self-2.is) ∙ it.0 ∙ ap (λ c. c.max) known.fields_of-self.is in
+    let counted = known.invariant_of-self-2.counted in
+    let left : table_size known.fields_of-self-2.entries ≤ known.fields_of-self.max - known.size.result =
+      subst (λ c. table_size c.table ≤ known.fields_of-self.max - known.size.result) known.fields_of-self-2.is it.2 in
+    rw known.push_front.ensures.value
+      (record {
+        counted = omega (counted, size, size_cons header known.fields_of-self-2.entries);
+        fits = omega (counted, left, size, fits, max_is);
+      })
+
+pub table-impl-Table-insert-returns {𝓁} : table-impl-Table-insert-returns-goal {𝓁}
+table-impl-Table-insert-returns known =
+    let header : Header = (known.args.name, known.args.value) in
+    let size : known.size.result ≡ entry_size header =
+      omega (known.size.is, known.len-2.ensures.value, known.len-3.ensures.value) in
+    let fits : entry_size header ≤ known.fields_of-self.max =
+      omega (known.if-len-max.is, known.len.ensures.value, known.if-len-max-else-len-max.is,
+        known.len-else-len-max.ensures.value, known.len-else-len-max-2.ensures.value, known.if-max-lt32.is,
+        known.len-else-len-max-3.ensures.value, known.len-else-len-max-4.ensures.value) in
+    let it = known.evict.ensures.value in
+    let max_is : known.fields_of-self-2.max ≡ known.fields_of-self.max =
+      sym (ap (λ c. c.max) known.fields_of-self-2.is) ∙ it.0 ∙ ap (λ c. c.max) known.fields_of-self.is in
+    let entries_is : known.fields_of-self-2.entries ≡ evicted (known.fields_of-self.max - entry_size header) known.fields_of-self.entries =
+      sym (ap (λ c. c.table) known.fields_of-self-2.is) ∙ it.1
+      ∙ rw size (ap (λ c. evicted (known.fields_of-self.max - entry_size header) c.table) known.fields_of-self.is) in
+    known.end-self
+    ∙ rw (known.push_front.ensures.value, max_is, entries_is, known.fields_of-self.is,
+        evicted_stays known.fields_of-self.max header known.fields_of-self.entries fits) refl
+
+pub table-impl-Table-find-overflow_add-count {𝓁} : table-impl-Table-find-overflow_add-count-goal {𝓁}
+table-impl-Table-find-overflow_add-count known =
+    let few = entries_few known.fields_of-self.entries in
+    let inv = known.invariant_of-self in
+    omega (few, inv.counted, known.ranges-fields_of-self.self-size, known.len.ensures.value, indexing.code_length_is {𝓁},
+      known.len-2.ensures.value, known.wide_words.address_space)
+
+pub table-impl-Table-find-overflow_add-i {𝓁} : table-impl-Table-find-overflow_add-i-goal {𝓁}
+table-impl-Table-find-overflow_add-i known =
+    let few = entries_few known.fields_of-self.entries in
+    let inv = known.invariant_of-self in
+    omega (few, inv.counted, known.ranges-fields_of-self.self-size, known.len.ensures.value, indexing.code_length_is {𝓁},
+      known.len-2.ensures.value, known.wide_words.address_space, known.count.is, known.entries-test.is)
+
+-- ---- decoder: strings
+
+-- What `drop` leaves, twice
+dropped_twice : (a b : ℕ) (list : List ℕ) → drop b (drop a list) ≡ drop (a + b) list
+dropped_twice a b list = native.List.drop-drop b a list
+
+pub decoder-decode_string-returns-in_err-len-clause-refuses {𝓁} : decoder-decode_string-returns-in_err-len-clause-refuses-goal {𝓁}
+decoder-decode_string-returns-in_err-len-clause-refuses known _ _ =
+    string_no_length known.args.buf.now (known.decode_integer-len.ensures.refuses known.in_err-len.field-0 known.in_err-len.is)
+
+pub decoder-decode_string-returns-then-len-len-clause-refuses {𝓁} : decoder-decode_string-returns-then-len-len-clause-refuses-goal {𝓁}
+decoder-decode_string-returns-then-len-len-clause-refuses known _ _ =
+    let int = known.decode_integer-len.ensures.reads known.in_ok-len.field-0 known.in_ok-len.is in
+    let len = known.in_ok-len.field-0.0 in
+    let start = known.in_ok-len.field-0.1 in
+    let after = drop start known.args.buf.now in
+    let size : length after ≡ length known.args.buf.now - start = native.List.length-drop start known.args.buf.now in
+    string_short known.args.buf.now len after int.0
+      (subst (λ l. length l < len) known.split_at-rest.ensures.rest
+        (subst (λ n. n < len) known.len.ensures.value known.if-len-len.is))
+
+pub decoder-decode_string-returns-then-buf-ge128-clause-reads {𝓁} : decoder-decode_string-returns-then-buf-ge128-clause-reads-goal {𝓁}
+decoder-decode_string-returns-then-buf-ge128-clause-reads known it is =
+    let int = known.decode_integer-len.ensures.reads known.in_ok-len.field-0 known.in_ok-len.is in
+    let len = known.in_ok-len.field-0.0 in
+    let start = known.in_ok-len.field-0.1 in
+    let after = drop start known.args.buf.now in
+    let size : length after ≡ length known.args.buf.now - start = native.List.length-drop start known.args.buf.now in
+    let fits : len ≤ length after =
+      subst (λ l. len ≤ length l) known.split_at-rest.ensures.rest
+        (subst (λ n. len ≤ n) known.len.ensures.value known.if-len-len.is) in
+    let content : known.split_at-data.result.0.now ≡ take len after =
+      known.split_at-data.ensures.front ∙ ap (take len) known.split_at-rest.ensures.rest in
+    elim known.match-decode.branch [
+      inl way ↦
+        let same : it ≡ (way.in-Ok.field-0, start + len) = grind only (way.value-is, is) in
+        let text = subst (λ l. huffman l ≡ Some way.in-Ok.field-0) content
+          (known.decode.ensures.decodes way.in-Ok.field-0 way.in-Ok.is) in
+        rw same
+          (string_huffman known.args.buf.now known.element-buf.value len after way.in-Ok.field-0 known.element-buf.is
+              known.if-buf-ge128.is int.0 fits text
+            ∙ ap (λ l. Some (way.in-Ok.field-0, l)) (dropped_twice start len known.args.buf.now),
+            omega int.1, omega (int.2, fits, size))
+    | inr way ↦ absurd (grind only (way.value-is, is))
+    ]
+
+pub decoder-decode_string-returns-then-buf-ge128-clause-refuses {𝓁} : decoder-decode_string-returns-then-buf-ge128-clause-refuses-goal {𝓁}
+decoder-decode_string-returns-then-buf-ge128-clause-refuses known e is =
+    let int = known.decode_integer-len.ensures.reads known.in_ok-len.field-0 known.in_ok-len.is in
+    let len = known.in_ok-len.field-0.0 in
+    let start = known.in_ok-len.field-0.1 in
+    let after = drop start known.args.buf.now in
+    let size : length after ≡ length known.args.buf.now - start = native.List.length-drop start known.args.buf.now in
+    let fits : len ≤ length after =
+      subst (λ l. len ≤ length l) known.split_at-rest.ensures.rest
+        (subst (λ n. len ≤ n) known.len.ensures.value known.if-len-len.is) in
+    let content : known.split_at-data.result.0.now ≡ take len after =
+      known.split_at-data.ensures.front ∙ ap (take len) known.split_at-rest.ensures.rest in
+    elim known.match-decode.branch [
+      inl way ↦ absurd (grind only (way.value-is, is))
+    | inr way ↦
+        string_bad_huffman known.args.buf.now known.element-buf.value len after known.element-buf.is known.if-buf-ge128.is
+          int.0 fits (subst (λ l. huffman l ≡ None) content (known.decode.ensures.refuses way.in-Err.field-0 way.in-Err.is))
+    ]
+
+pub decoder-decode_string-returns-clause-reads {𝓁} : decoder-decode_string-returns-clause-reads-goal {𝓁}
+decoder-decode_string-returns-clause-reads known it is =
+    let int = known.decode_integer-len.ensures.reads known.in_ok-len.field-0 known.in_ok-len.is in
+    let len = known.in_ok-len.field-0.0 in
+    let start = known.in_ok-len.field-0.1 in
+    let after = drop start known.args.buf.now in
+    let size : length after ≡ length known.args.buf.now - start = native.List.length-drop start known.args.buf.now in
+    let fits : len ≤ length after =
+      subst (λ l. len ≤ length l) known.split_at-rest.ensures.rest
+        (subst (λ n. len ≤ n) known.len.ensures.value known.if-len-len.is) in
+    let content : known.split_at-data.result.0.now ≡ take len after =
+      known.split_at-data.ensures.front ∙ ap (take len) known.split_at-rest.ensures.rest in
+    let text : known.to_vec.result ≡ known.split_at-data.result.0.now = equal_clones _ _ known.to_vec.ensures.value in
+    let same : it ≡ (known.to_vec.result, start + len) = grind only is in
+    rw (same, text, content)
+      (string_plain known.args.buf.now known.element-buf.value len after known.element-buf.is known.if-buf-ge128.is int.0 fits
+        ∙ ap (λ l. Some (take len after, l)) (dropped_twice start len known.args.buf.now),
+        omega int.1, omega (int.2, fits, size))
+
+-- ---- decoder: literal header fields
+
+pub decoder-impl-Decoder-literal-returns-in_err-index-clause-refuses {𝓁} : decoder-impl-Decoder-literal-returns-in_err-index-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-literal-returns-in_err-index-clause-refuses known _ _ =
+    fields_no_name known.args.prefix_size known.args.self.now.context known.args.buf.now
+      (name_none known.args.prefix_size known.args.self.now.context known.args.buf.now
+        (known.decode_integer-index.ensures.refuses known.in_err-index.field-0 known.in_err-index.is))
+
+pub decoder-impl-Decoder-literal-returns-in_err-name-clause-refuses {𝓁} : decoder-impl-Decoder-literal-returns-in_err-name-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-literal-returns-in_err-name-clause-refuses known _ _ =
+    let int = known.decode_integer-index.ensures.reads known.in_ok-index.field-0 known.in_ok-index.is in
+    let index = known.in_ok-index.field-0.0 in
+    let start = known.in_ok-index.field-0.1 in
+    let bits = known.args.prefix_size in
+    let context = known.args.self.now.context in
+    let buf = known.args.buf.now in
+    let after = drop start buf in
+    let size : length after ≡ length buf - start = native.List.length-drop start buf in
+    fields_no_name bits context buf
+      (name_string bits context buf index after int.0 known.if-index-eq0.is
+        ∙ subst (λ l. string l ≡ None) known.split_at-after_index.ensures.rest
+            (known.decode_string-name.ensures.refuses known.in_err-name.field-0 known.in_err-name.is))
+
+pub decoder-impl-Decoder-literal-returns-in-None-clause-refuses {𝓁} : decoder-impl-Decoder-literal-returns-in-None-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-literal-returns-in-None-clause-refuses known _ _ =
+    let int = known.decode_integer-index.ensures.reads known.in_ok-index.field-0 known.in_ok-index.is in
+    let index = known.in_ok-index.field-0.0 in
+    let start = known.in_ok-index.field-0.1 in
+    let bits = known.args.prefix_size in
+    let context = known.args.self.now.context in
+    let buf = known.args.buf.now in
+    let after = drop start buf in
+    let size : length after ≡ length buf - start = native.List.length-drop start buf in
+    let missing : entry context.table index ≡ None =
+      rw (ap (λ d. d.context) known.fields_of-self.is) (known.get.ensures.missing known.in-None.is) in
+    fields_no_name bits context buf (name_unknown bits context buf index after int.0 known.if-index-eq0.is missing)
+
+pub decoder-impl-Decoder-literal-returns-in_err-value-clause-refuses {𝓁} : decoder-impl-Decoder-literal-returns-in_err-value-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-literal-returns-in_err-value-clause-refuses known _ _ =
+    let int = known.decode_integer-index.ensures.reads known.in_ok-index.field-0 known.in_ok-index.is in
+    let index = known.in_ok-index.field-0.0 in
+    let start = known.in_ok-index.field-0.1 in
+    let bits = known.args.prefix_size in
+    let context = known.args.self.now.context in
+    let buf = known.args.buf.now in
+    let after = drop start buf in
+    let size : length after ≡ length buf - start = native.List.length-drop start buf in
+    let text = known.if-index-eq0.value-field-0 in
+    let middle = known.if-index-eq0.value-field-1 in
+    let named : (name bits context buf ≡ Some (text, drop middle buf)) × (1 ≤ middle) × (middle ≤ length buf) =
+      elim known.if-index-eq0.branch [
+        inl way ↦
+          let its = subst (λ l. (string l ≡ Some (way.in_ok-name.field-0.0, drop way.in_ok-name.field-0.1 l))
+              × (1 ≤ way.in_ok-name.field-0.1) × (way.in_ok-name.field-0.1 ≤ length l)) known.split_at-after_index.ensures.rest
+            (way.decode_string-name.ensures.reads way.in_ok-name.field-0 way.in_ok-name.is) in
+          rw (way.value-field-0-is, way.value-field-1-is)
+            (name_string bits context buf index after int.0 way.if-index-eq0.is ∙ its.0
+              ∙ ap (λ l. Some (way.in_ok-name.field-0.0, l)) (dropped_twice start way.in_ok-name.field-0.1 buf),
+              omega int.1, omega (int.2, its.2, size))
+      | inr way ↦
+          let header : Header = (way.in-Some.field-0.0.now, way.in-Some.field-0.1.now) in
+          let there : entry context.table index ≡ Some header =
+            rw (ap (λ d. d.context) known.fields_of-self.is) (way.get.ensures.found way.in-Some.field-0 way.in-Some.is) in
+          let same : way.to_vec.result ≡ header.0 = equal_clones _ _ way.to_vec.ensures.value in
+          rw (way.value-field-0-is, way.value-field-1-is, same)
+            (name_known bits context buf index after header int.0 way.if-index-eq0.is there, int.1, int.2)
+      ] in
+    fields_no_value bits context buf text (drop middle buf) named.0
+      (subst (λ l. string l ≡ None) known.split_at.ensures.rest
+        (known.decode_string-value.ensures.refuses known.in_err-value.field-0 known.in_err-value.is))
+
+pub decoder-impl-Decoder-literal-returns-clause-reads {𝓁} : decoder-impl-Decoder-literal-returns-clause-reads-goal {𝓁}
+decoder-impl-Decoder-literal-returns-clause-reads known it is =
+    let int = known.decode_integer-index.ensures.reads known.in_ok-index.field-0 known.in_ok-index.is in
+    let index = known.in_ok-index.field-0.0 in
+    let start = known.in_ok-index.field-0.1 in
+    let bits = known.args.prefix_size in
+    let context = known.args.self.now.context in
+    let buf = known.args.buf.now in
+    let after = drop start buf in
+    let size : length after ≡ length buf - start = native.List.length-drop start buf in
+    let text = known.if-index-eq0.value-field-0 in
+    let middle = known.if-index-eq0.value-field-1 in
+    let named : (name bits context buf ≡ Some (text, drop middle buf)) × (1 ≤ middle) × (middle ≤ length buf) =
+      elim known.if-index-eq0.branch [
+        inl way ↦
+          let its = subst (λ l. (string l ≡ Some (way.in_ok-name.field-0.0, drop way.in_ok-name.field-0.1 l))
+              × (1 ≤ way.in_ok-name.field-0.1) × (way.in_ok-name.field-0.1 ≤ length l)) known.split_at-after_index.ensures.rest
+            (way.decode_string-name.ensures.reads way.in_ok-name.field-0 way.in_ok-name.is) in
+          rw (way.value-field-0-is, way.value-field-1-is)
+            (name_string bits context buf index after int.0 way.if-index-eq0.is ∙ its.0
+              ∙ ap (λ l. Some (way.in_ok-name.field-0.0, l)) (dropped_twice start way.in_ok-name.field-0.1 buf),
+              omega int.1, omega (int.2, its.2, size))
+      | inr way ↦
+          let header : Header = (way.in-Some.field-0.0.now, way.in-Some.field-0.1.now) in
+          let there : entry context.table index ≡ Some header =
+            rw (ap (λ d. d.context) known.fields_of-self.is) (way.get.ensures.found way.in-Some.field-0 way.in-Some.is) in
+          let same : way.to_vec.result ≡ header.0 = equal_clones _ _ way.to_vec.ensures.value in
+          rw (way.value-field-0-is, way.value-field-1-is, same)
+            (name_known bits context buf index after header int.0 way.if-index-eq0.is there, int.1, int.2)
+      ] in
+    let value = known.in_ok-value.field-0.0 in
+    let taken = known.in_ok-value.field-0.1 in
+    let its = subst (λ l. (string l ≡ Some (value, drop taken l)) × (1 ≤ taken) × (taken ≤ length l)) known.split_at.ensures.rest
+        (known.decode_string-value.ensures.reads known.in_ok-value.field-0 known.in_ok-value.is) in
+    let same : it ≡ (text, value, middle + taken) = grind only is in
+    let left : length (drop middle buf) ≡ length buf - middle = native.List.length-drop middle buf in
+    rw same
+      (fields_are bits context buf text (drop middle buf) value (drop taken (drop middle buf)) named.0 its.0
+        ∙ ap (λ l. Some ((text, value), l)) (dropped_twice middle taken buf),
+        omega named.1, omega (named.2, its.2, left))
+
+-- ---- decoder: the list
+
+not_kept : (out headers : List Header) (max room room_new : ℕ) (fits result : Bool) (header : Header) → result ≡ false
+    → (fits ≡ false) ⊎ ((fits ≡ true) × (room < entry_size header))
+    → Kept max out fits headers room → Kept max (out ++ [ header ]) result headers room_new
+not_kept out headers max room room_new fits result header is why kept =
+    let size = size_append out header in
+    ((λ yes_. absurd (cc only (yes_, is))),
+      (λ _. elim why [
+        inl before ↦ omega (kept.1 before, size)
+      | inr now_ ↦ omega ((kept.0 now_.0).1, size, now_.1)
+      ]))
+
+kept_too : (out headers headers_new : List Header) (max room room_new : ℕ) (fits result : Bool) (header : Header)
+    → result ≡ true → fits ≡ true → room ≡ entry_size header + room_new → headers_new ≡ headers ++ [ header ]
+    → Kept max out fits headers room → Kept max (out ++ [ header ]) result headers_new room_new
+kept_too out headers headers_new max room room_new fits result header is before room_is new_is kept =
+    let its = kept.0 before in
+    let size = size_append out header in
+    ((λ _. (new_is ∙ ap (λ l. l ++ [ header ]) its.0, omega (its.1, size, room_is))),
+      (λ wrong. absurd (cc only (wrong, is))))
+
+pub decoder-keep_copy-returns-then-not-takes {𝓁} : decoder-keep_copy-returns-then-not-takes-goal {𝓁}
+decoder-keep_copy-returns-then-not-takes known out max kept =
+    rw known.end-headers
+      (not_kept out known.args.headers.old max known.args.room.old known.args.room.new known.args.fits false
+        (known.args.name.now, known.args.value.now) refl
+        (elim known.after-if-not-fits-2.branch [
+          inl way ↦ inl way.if-not-fits.is
+        | inr way ↦ inr (way.if-not-fits.is, way.takes.ensures.too_large way.if-not-takes.is)
+        ])
+        kept)
+
+pub decoder-keep_copy-returns {𝓁} : decoder-keep_copy-returns-goal {𝓁}
+decoder-keep_copy-returns known out max kept =
+    kept_too out known.args.headers.old known.args.headers.new max known.args.room.old known.args.room.new known.args.fits true
+      (known.args.name.now, known.args.value.now) refl known.if-not-fits.is
+      (known.takes.ensures.fits known.if-not-takes.is)
+      (known.push.ensures.value
+        ∙ (let name_is : known.to_vec.result ≡ known.args.name.now = equal_clones _ _ known.to_vec.ensures.value in
+          let value_is : known.to_vec-2.result ≡ known.args.value.now = equal_clones _ _ known.to_vec-2.ensures.value in
+          rw (name_is, value_is) refl)) kept
+
+pub decoder-keep-returns-then-not-takes {𝓁} : decoder-keep-returns-then-not-takes-goal {𝓁}
+decoder-keep-returns-then-not-takes known out max kept =
+    rw known.end-headers
+      (not_kept out known.args.headers.old max known.args.room.old known.args.room.new known.args.fits false
+        (known.args.name, known.args.value) refl
+        (elim known.after-if-not-fits-2.branch [
+          inl way ↦ inl way.if-not-fits.is
+        | inr way ↦ inr (way.if-not-fits.is, omega (way.takes.ensures.too_large way.if-not-takes.is, ap (λ l. length l) way.as_slice.ensures.value,
+            ap (λ l. length l) way.as_slice-else-not-fits.ensures.value))
+        ])
+        kept)
+
+pub decoder-keep-returns {𝓁} : decoder-keep-returns-goal {𝓁}
+decoder-keep-returns known out max kept =
+    kept_too out known.args.headers.old known.args.headers.new max known.args.room.old known.args.room.new known.args.fits true
+      (known.args.name, known.args.value) refl known.if-not-fits.is
+      (omega (known.takes.ensures.fits known.if-not-takes.is, ap (λ l. length l) known.as_slice.ensures.value,
+        ap (λ l. length l) known.as_slice-else-not-fits.ensures.value))
+      known.push.ensures.value kept
+
+-- ---- decoder: the functions
+
+pub decoder-impl-Decoder-set_max_allowed_table_size-returns {𝓁} : decoder-impl-Decoder-set_max_allowed_table_size-returns-goal {𝓁}
+decoder-impl-Decoder-set_max_allowed_table_size-returns known =
+    let max_is : known.args.self.old.context.max ≡ known.max.result =
+      ap (λ d. d.context.max) known.fields_of-self.is ∙ sym known.max.ensures.value in
+    let table_is : known.args.self.old.context ≡ known.fields_of-self.table = ap (λ d. d.context) known.fields_of-self.is in
+    let list_is : known.args.self.old.max_list ≡ known.fields_of-self.max_list = ap (λ d. d.max_list) known.fields_of-self.is in
+    let small = known.laws.ensures.value in
+    elim known.if-max-max_allowed_size.branch [
+      inl way ↦
+        let least : min known.args.self.old.context.max known.args.max_allowed_size ≡ known.args.max_allowed_size =
+          omega (max_is, way.if-max-max_allowed_size.is) in
+        rw (known.end-self, way.self-table-is, way.set_max.ensures.value, least, table_is, list_is) refl
+    | inr way ↦
+        let least : min known.args.self.old.context.max known.args.max_allowed_size ≡ known.args.self.old.context.max =
+          omega (max_is, way.if-max-max_allowed_size.is) in
+        rw (known.end-self, way.self-table-is, least, table_is, list_is,
+            evicted_small known.fields_of-self.table.max known.fields_of-self.table.table small) refl
+    ]
+
+pub decoder-impl-Decoder-decode-octets-init {𝓁} : decoder-impl-Decoder-decode-octets-init-goal {𝓁}
+decoder-impl-Decoder-decode-octets-init known =
+    rw known.new-headers.ensures.value
+      (omega, refl, refl, known.invariant_of-self.within, known.laws.ensures.value,
+        blocks.start known.fields_of-self.limit known.fields_of-self.max_list known.fields_of-self.table known.args.buf.now)
+
+pub decoder-impl-Decoder-decode-returns-in_err-index-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-in_err-index-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-in_err-index-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_indexed limit known.octets.at_start context rest first there known.if-first-ge128.is
+      ∙ indexed_none context rest (subst (λ l. integer 7 l ≡ None) rest_is
+          (known.decode_integer-index.ensures.refuses known.in_err-index.field-0 known.in_err-index.is)) in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-in-None-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-in-None-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-in-None-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      (let int = subst (λ l. integer 7 l ≡ Some (known.in_ok-index.field-0.0, drop known.in_ok-index.field-0.1 l)) rest_is
+          (known.decode_integer-index.ensures.reads known.in_ok-index.field-0 known.in_ok-index.is).0 in
+        is_indexed limit known.octets.at_start context rest first there known.if-first-ge128.is
+        ∙ indexed_bad context rest known.in_ok-index.field-0.0 (drop known.in_ok-index.field-0.1 rest) int
+            (known.get.ensures.missing known.in-None.is)) in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-in_err-name-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-in_err-name-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-in_err-name-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_added limit known.octets.at_start context rest first there known.if-first-ge128.is known.if-first-ge64.is
+      ∙ ap (after_fields true context) (subst (λ l. fields 6 context l ≡ None) rest_is
+          (known.literal-name.ensures.refuses known.in_err-name.field-0 known.in_err-name.is)) in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-then-not-at_start-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-then-not-at_start-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-then-not-at_start-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_update limit known.octets.at_start context rest first there known.if-first-ge64.is known.if-first-ge32.is
+      ∙ ap (λ b. cond b (size_update limit context rest) None) known.if-not-at_start.is in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-in_err-max-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-in_err-max-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-in_err-max-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_update limit known.octets.at_start context rest first there known.if-first-ge64.is known.if-first-ge32.is
+      ∙ ap (λ b. cond b (size_update limit context rest) None) known.if-not-at_start.is
+      ∙ update_none limit context rest (subst (λ l. integer 5 l ≡ None) rest_is
+          (known.decode_integer-max.ensures.refuses known.in_err-max.field-0 known.in_err-max.is)) in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-then-max-limit-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-then-max-limit-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-then-max-limit-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_update limit known.octets.at_start context rest first there known.if-first-ge64.is known.if-first-ge32.is
+      ∙ ap (λ b. cond b (size_update limit context rest) None) known.if-not-at_start.is
+      ∙ update_bad limit context rest known.in_ok-max.field-0.0 (drop known.in_ok-max.field-0.1 rest)
+          (subst (λ l. integer 5 l ≡ Some (known.in_ok-max.field-0.0, drop known.in_ok-max.field-0.1 l)) rest_is
+            (known.decode_integer-max.ensures.reads known.in_ok-max.field-0 known.in_ok-max.is).0)
+          known.if-max-limit.is in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-in_err-name-2-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-in_err-name-2-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-in_err-name-2-clause-refuses known _ _ =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let none : representation limit known.octets.at_start context rest ≡ None =
+      is_literal limit known.octets.at_start context rest first there known.if-first-ge32.is
+      ∙ ap (after_fields false context) (subst (λ l. fields 4 context l ≡ None) rest_is
+          (known.literal-name-else-first-ge32.ensures.refuses known.in_err-name-2.field-0 known.in_err-name-2.is)) in
+    inl (rw known.fields_of-self.is
+      (blocks.fails limit known.fields_of-self.max_list known.fields_of-self.table context buf i first known.octets.at_start
+        known.octets.fits known.octets.headers known.octets.room inv.5 there none))
+
+pub decoder-impl-Decoder-decode-returns-clause-decodes {𝓁} : decoder-impl-Decoder-decode-returns-clause-decodes-goal {𝓁}
+decoder-impl-Decoder-decode-returns-clause-decodes known headers is =
+    let inv = known.octets.invariant in
+    let over : length known.args.buf.now ≤ known.octets.i =
+      subst (λ n. n ≤ known.octets.i) known.len.ensures.value known.octets-test.is in
+    let its = blocks.whole known.fields_of-self.limit known.fields_of-self.max_list known.fields_of-self.table
+      known.octets.self-table known.args.buf.now known.octets.i known.octets.at_start known.octets.fits known.octets.headers
+      known.octets.room inv.5 over in
+    elim known.if-fits.branch [
+      inl way ↦
+        let kept = inv.5.3.0 way.if-fits.is in
+        let same : headers ≡ known.octets.headers = grind only (way.value-is, is) in
+        rw (known.end-self, known.fields_of-self.is, same, kept.0) (its, omega kept.1)
+    | inr way ↦ absurd (grind only (way.value-is, is))
+    ]
+
+pub decoder-impl-Decoder-decode-returns-clause-refuses {𝓁} : decoder-impl-Decoder-decode-returns-clause-refuses-goal {𝓁}
+decoder-impl-Decoder-decode-returns-clause-refuses known e is =
+    let inv = known.octets.invariant in
+    let over : length known.args.buf.now ≤ known.octets.i =
+      subst (λ n. n ≤ known.octets.i) known.len.ensures.value known.octets-test.is in
+    let its = blocks.whole known.fields_of-self.limit known.fields_of-self.max_list known.fields_of-self.table
+      known.octets.self-table known.args.buf.now known.octets.i known.octets.at_start known.octets.fits known.octets.headers
+      known.octets.room inv.5 over in
+    elim known.if-fits.branch [
+      inl way ↦ absurd (grind only (way.value-is, is))
+    | inr way ↦
+        let same : e ≡ types.decoder-DecoderError.HeaderListTooLarge = grind only (way.value-is, is) in
+        rw (known.end-self, known.fields_of-self.is, same)
+          (inr (inv.5.0, its, inv.5.3.1 way.if-fits.is, refl))
+    ]
+
+pub decoder-impl-Decoder-decode-octets-preserved {𝓁} : decoder-impl-Decoder-decode-octets-preserved-goal {𝓁}
+decoder-impl-Decoder-decode-octets-preserved known =
+    let inv = known.octets.invariant in
+    let limit = known.fields_of-self.limit in
+    let context = known.octets.self-table in
+    let i = known.octets.i in
+    let buf = known.args.buf.now in
+    let rest = drop i buf in
+    let rest_is : known.split_at-rest.result.1.now ≡ rest = known.split_at-rest.ensures.rest in
+    let first = known.element-rest.value in
+    let there : get_elem? rest 0 ≡ Some first = subst (λ l. get_elem? l 0 ≡ Some first) rest_is known.element-rest.is in
+    let left : length rest ≡ length buf - i = native.List.length-drop i buf in
+    elim known.if-first-ge128.branch [
+      inl way ↦
+        let index = way.in_ok-index.field-0.0 in
+        let taken = way.in_ok-index.field-0.1 in
+        let int = subst (λ l. (integer 7 l ≡ Some (index, drop taken l)) × (1 ≤ taken) × (taken ≤ length l)) rest_is
+            (way.decode_integer-index.ensures.reads way.in_ok-index.field-0 way.in_ok-index.is) in
+        let header : Header = (way.in-Some.field-0.0.now, way.in-Some.field-0.1.now) in
+        let step : representation limit known.octets.at_start context rest ≡ Some ([ header ], context, drop taken rest) =
+          is_indexed limit known.octets.at_start context rest first there way.if-first-ge128.is
+          ∙ indexed_is context rest index (drop taken rest) header int.0 (way.get.ensures.found way.in-Some.field-0 way.in-Some.is) in
+        rw (way.self-table-is, way.headers-is, way.room-is, way.fits-is, way.at_start-is, way.i-is, way.i.is)
+          (omega (int.2, left, known.octets-test.is, known.len.ensures.value), refl, refl, inv.3, inv.4,
+            blocks.one_field limit known.fields_of-self.max_list known.fields_of-self.table context context buf i taken
+              known.octets.at_start known.octets.fits _ known.octets.headers _ known.octets.room _ header inv.5 step
+              way.keep_copy-fits.ensures.value)
+    | inr way ↦ elim way.if-first-ge64.branch [
+        inl w ↦
+          let taken = w.in_ok-name.field-0.2 in
+          let header : Header = (w.in_ok-name.field-0.0, w.in_ok-name.field-0.1) in
+          let its = subst (λ l. (fields 6 context l ≡ Some (header, drop taken l)) × (1 ≤ taken) × (taken ≤ length l)) rest_is
+              (w.literal-name.ensures.reads w.in_ok-name.field-0 w.in_ok-name.is) in
+          let step : representation limit known.octets.at_start context rest
+              ≡ Some ([ header ], inserted header context, drop taken rest) =
+            is_added limit known.octets.at_start context rest first there way.if-first-ge128.is w.if-first-ge64.is
+            ∙ ap (after_fields true context) its.0 in
+          rw (way.self-table-is, w.self-table-is, way.headers-is, w.headers-is, way.room-is, w.room-is, way.fits-is, w.fits-is, way.at_start-is, w.at_start-is, way.i-is, w.i-is, w.i.is, w.insert.ensures.value)
+            (omega (its.2, left, known.octets-test.is, known.len.ensures.value), refl, refl, inv.3,
+              evicted_fits context.max (header ∷ context.table),
+              blocks.one_field limit known.fields_of-self.max_list known.fields_of-self.table context (inserted header context) buf
+                i taken known.octets.at_start known.octets.fits _ known.octets.headers _ known.octets.room _ header inv.5 step
+                (λ out max. rw (sym w.as_slice.ensures.value, sym w.as_slice-then-first-ge64.ensures.value)
+                  (w.keep_copy-fits-then-first-ge64.ensures.value out max)))
+      | inr w ↦ elim w.if-first-ge32.branch [
+          inl v ↦
+            let max_ = v.in_ok-max.field-0.0 in
+            let taken = v.in_ok-max.field-0.1 in
+            let int = subst (λ l. (integer 5 l ≡ Some (max_, drop taken l)) × (1 ≤ taken) × (taken ≤ length l)) rest_is
+                (v.decode_integer-max.ensures.reads v.in_ok-max.field-0 v.in_ok-max.is) in
+            let step : representation limit known.octets.at_start context rest ≡ Some ([], resized max_ context, drop taken rest) =
+              is_update limit known.octets.at_start context rest first there w.if-first-ge64.is v.if-first-ge32.is
+              ∙ ap (λ b. cond b (size_update limit context rest) None) v.if-not-at_start.is
+              ∙ update_is limit context rest max_ (drop taken rest) int.0 v.if-max-limit.is in
+            rw (way.self-table-is, w.self-table-is, v.self-table-is, way.headers-is, w.headers-is, v.headers-is, way.room-is, w.room-is, v.room-is, way.fits-is, w.fits-is, v.fits-is, way.at_start-is, w.at_start-is, v.at_start-is, way.i-is, w.i-is, v.i-is, v.i.is, v.set_max.ensures.value)
+              (omega (int.2, left, known.octets-test.is, known.len.ensures.value), refl, refl, v.if-max-limit.is,
+                evicted_fits max_ context.table,
+                blocks.no_field limit known.fields_of-self.max_list known.fields_of-self.table context (resized max_ context) buf
+                  i taken known.octets.at_start known.octets.fits known.octets.headers known.octets.room inv.5 step)
+        | inr v ↦
+            let taken = v.in_ok-name-2.field-0.2 in
+            let header : Header = (v.in_ok-name-2.field-0.0, v.in_ok-name-2.field-0.1) in
+            let its = subst (λ l. (fields 4 context l ≡ Some (header, drop taken l)) × (1 ≤ taken) × (taken ≤ length l)) rest_is
+                (v.literal-name-else-first-ge32.ensures.reads v.in_ok-name-2.field-0 v.in_ok-name-2.is) in
+            let step : representation limit known.octets.at_start context rest ≡ Some ([ header ], context, drop taken rest) =
+              is_literal limit known.octets.at_start context rest first there v.if-first-ge32.is
+              ∙ ap (after_fields false context) its.0 in
+            rw (way.self-table-is, w.self-table-is, v.self-table-is, way.headers-is, w.headers-is, v.headers-is, way.room-is, w.room-is, v.room-is, way.fits-is, w.fits-is, v.fits-is, way.at_start-is, w.at_start-is, v.at_start-is, way.i-is, w.i-is, v.i-is, v.i.is)
+              (omega (its.2, left, known.octets-test.is, known.len.ensures.value), refl, refl, inv.3, inv.4,
+                blocks.one_field limit known.fields_of-self.max_list known.fields_of-self.table context context buf i taken
+                  known.octets.at_start known.octets.fits _ known.octets.headers _ known.octets.room _ header inv.5 step
+                  v.keep-fits.ensures.value)
+        ]
+      ]
+    ]
+
+-- ---- encoder: strings
+
+written_after : (old code_ text writer new : List ℕ) → writer ≡ old ++ code_
+    → ((clones : List ℕ) × AreClones Equal text clones × (new ≡ writer ++ clones)) → new ≡ old ++ (code_ ++ text)
+written_after old code_ text writer new writer_is it =
+    it.2 ∙ ap (λ c. writer ++ c) (equal_clones _ _ it.1) ∙ ap (λ w. w ++ text) writer_is ∙ append_assoc old code_ text
+
+pub encoder-encode_string-returns-then-len-len {𝓁} : encoder-encode_string-returns-then-len-len-goal {𝓁}
+encoder-encode_string-returns-then-len-len known =
+    let coded = known.borrow-encode_into.new in
+    let its = known.encode_into.ensures.value in
+    let coded_is : coded ≡ its.0 = its.1 ∙ ap (λ o. o ++ its.0) known.with_capacity-coded.ensures.value in
+    let slice : known.as_slice.result.now ≡ coded = known.as_slice.ensures.value in
+    let count : known.len-then-len-len-3.result ≡ length coded = known.len-then-len-len-3.ensures.value in
+    let shorter : length coded < length known.args.text.now =
+      omega (known.if-len-len-then-len-len.is, known.len-then-len-len.ensures.value, known.len-then-len-len-2.ensures.value) in
+    let writer = subst (λ n. known.borrow-encode_integer_into.new ≡ known.args.out.old ++ integer_code 7 128 n) count
+        (known.encode_integer_into.ensures.value omega omega) in
+    (integer_code 7 128 (length coded) ++ coded,
+      written_after known.args.out.old (integer_code 7 128 (length coded)) coded known.borrow-encode_integer_into.new
+        known.args.out.new writer
+        (subst (λ l. (clones : List ℕ) × AreClones Equal l clones
+            × (known.args.out.new ≡ known.borrow-encode_integer_into.new ++ clones)) slice known.extend_from_slice.ensures.value),
+      λ short rest. coded_read coded known.args.text.now rest (omega (short, shorter))
+        (ap huffman coded_is ∙ huffman_reads its.0 known.args.text.now known.ranges.text-items its.2))
+
+pub encoder-encode_string-returns {𝓁} : encoder-encode_string-returns-goal {𝓁}
+encoder-encode_string-returns known =
+    let text = known.args.text.now in
+    let writer = subst (λ n. known.borrow-encode_integer_into-2.new ≡ known.args.out.old ++ integer_code 7 0 n) known.len-2.ensures.value
+        (known.encode_integer_into-2.ensures.value omega omega) in
+    (integer_code 7 0 (length text) ++ text,
+      written_after known.args.out.old (integer_code 7 0 (length text)) text known.borrow-encode_integer_into-2.new
+        known.args.out.new writer known.extend_from_slice-2.ensures.value,
+      λ short rest. plain_read text rest short)
+
+-- ---- encoder: header fields
+
+index_small {𝓁} : (table : List Header) (max index : ℕ) (header : Header) → table_size table ≤ max → max ≤ max_integer
+    → entry table index ≡ Some header → index ≤ max_integer
+index_small table max zero header _ _ _ = omega
+index_small table max (suc i) header fits small is =
+    let there : get_elem? (static_table ++ table) i ≡ Some header = unfold entry in is in
+    let inside : i < length (static_table ++ table) = at_bound (static_table ++ table) i there in
+    let size : length (static_table ++ table) ≡ length static_table + length table = native.List.length-append static_table table in
+    let first : length static_table ≡ 61 = indexing.static_length {𝓁} in
+    omega (inside, size, first, entries_few table, fits, small)
+
+pair_is : {header : Header} {a b : List ℕ} → header.0 ≡ a → header.1 ≡ b → header ≡ (a, b)
+pair_is first second i = (first i, second i)
+
+regrouped : (old a b : List ℕ) → ((old ++ [ 64 ]) ++ a) ++ b ≡ old ++ ((64 ∷ a) ++ b)
+regrouped old a b =
+    ap (λ l. l ++ b) (append_assoc old [ 64 ] a) ∙ append_assoc old (64 ∷ a) b
+
+pub encoder-impl-Encoder-header-returns-clause-code {𝓁} : encoder-impl-Encoder-header-returns-clause-code-goal {𝓁}
+encoder-impl-Encoder-header-returns-clause-code known =
+    let table = known.fields_of-self.table in
+    let before : known.args.self.old.context ≡ table = ap (λ e. e.context) known.fields_of-self.is in
+    let after : known.args.self.new.context ≡ known.match-find.self-table = ap (λ e. e.context) known.end-self in
+    elim known.match-find.branch [
+      inl way ↦
+        let index = way.in-Some.field-0.0 in
+        let found = known.find.ensures.value index way.in-Some.field-0.1 way.in-Some.is in
+        let small = index_small {𝓁} table.table table.max index found.0 known.laws.ensures.value known.invariant_of-self.small found.1 in
+        elim way.if-find.branch [
+          inl w ↦
+            let same : found.0 ≡ (known.args.name.now, known.args.value.now) = pair_is found.2 (found.3 w.if-find.is) in
+            rw (before, after, way.self-table-is)
+              (integer_code 7 128 index, w.encode_integer_into.ensures.value omega omega,
+                λ _ _. subst (λ h. Writes (integer_code 7 128 index) table h table) same
+                  (writes_index table index found.0 small found.1))
+        | inr w ↦
+            let text = w.encode_string.ensures.value in
+            rw (before, after, way.self-table-is)
+              (integer_code 4 0 index ++ text.0,
+                text.1 ∙ ap (λ o. o ++ text.0) (w.encode_integer_into-else-find.ensures.value omega omega)
+                  ∙ append_assoc known.args.out.old (integer_code 4 0 index) text.0,
+                λ _ value_short.
+                  subst (λ n. Writes (integer_code 4 0 index ++ text.0) table (n, known.args.value.now) table) found.2
+                    (writes_name table index found.0 text.0 known.args.value.now small found.4 found.1 (text.2 value_short)))
+        ]
+    | inr way ↦
+        let named = way.encode_string-in-None.ensures.value in
+        let valued = way.encode_string-in-None-2.ensures.value in
+        let name_is = equal_clones _ _ way.to_vec.ensures.value in
+        let value_is = equal_clones _ _ way.to_vec-in-None.ensures.value in
+        rw (before, after, way.self-table-is, way.insert.ensures.value, name_is, value_is)
+          ((64 ∷ named.0) ++ valued.0,
+            valued.1 ∙ ap (λ o. o ++ valued.0) (named.1 ∙ ap (λ o. o ++ named.0) way.push.ensures.value)
+              ∙ regrouped known.args.out.old named.0 valued.0,
+            λ name_short value_short.
+              writes_new table named.0 known.args.name.now valued.0 known.args.value.now (named.2 name_short) (valued.2 value_short))
+    ]
+
+pub encoder-impl-Encoder-set_max_table_size-returns-clause-follows {𝓁} : encoder-impl-Encoder-set_max_table_size-returns-clause-follows-goal {𝓁}
+encoder-impl-Encoder-set_max_table_size-returns-clause-follows known context follows =
+    let start = known.args.self.old in
+    let max = known.if-new_max_size-lt268435455.max in
+    let context_is : known.args.self.new.context ≡ resized max start.context =
+      ap (λ e. e.context) known.end-self ∙ known.set_max.ensures.value ∙ ap (λ e. resized max e.context) (sym known.fields_of-self.is) in
+    let table_is : known.args.self.new.context.table ≡ evicted max start.context.table = ap (λ c. c.table) context_is in
+    let pending_is : known.args.self.new.pending ≡ known.match-pending.value = ap (λ e. e.pending) known.end-self in
+    let was : start.pending ≡ known.fields_of-self.pending = ap (λ e. e.pending) known.fields_of-self.is in
+    elim known.match-pending.branch [
+      inl way ↦
+        let some_ = was ∙ way.in-Some.is in
+        elim way.if-size-max.branch [
+          inl w ↦
+            rw (pending_is, way.value-is, w.value-is, table_is)
+              (follows_larger start context way.in-Some.field-0 max some_ (omega w.if-size-max.is) follows)
+        | inr w ↦
+            rw (pending_is, way.value-is, w.value-is, table_is)
+              (follows_smaller start context way.in-Some.field-0 max some_ w.if-size-max.is follows)
+        ]
+    | inr way ↦
+        rw (pending_is, way.value-is, table_is) (follows_first start context max (was ∙ way.in-None.is) follows)
+    ]
+
+pub encoder-impl-Encoder-encode-headers-init {𝓁} : encoder-impl-Encoder-encode-headers-init-goal {𝓁}
+encoder-impl-Encoder-encode-headers-init known =
+    let start = known.args.self.old in
+    let all = known.args.headers.now in
+    let context_is : start.context ≡ known.fields_of-self.table = ap (λ e. e.context) known.fields_of-self.is in
+    let max_is : start.context.max ≡ known.fields_of-self.table.max = ap (λ c. c.max) context_is in
+    let was : start.pending ≡ known.fields_of-self.pending = ap (λ e. e.pending) known.fields_of-self.is in
+    let huffman_is : known.fields_of-self.huffman ≡ start.huffman = sym (ap (λ e. e.huffman) known.fields_of-self.is) in
+    let small : start.context.max ≤ max_integer = omega (max_is, known.invariant_of-self.small) in
+    let sent : (out : List ℕ) → Sent start start.context out all all → Sent start known.fields_of-self.table out all all =
+      λ out it. subst (λ c. Sent start c out all all) context_is it in
+    elim known.after-match-pending.branch [
+      inl way ↦
+        let size = way.in-Some.field-0 in
+        let some_ = was ∙ way.in-Some.is in
+        let most : way.max-max.result ≡ start.context.max = way.max-max.ensures.value ∙ sym max_is in
+        let last = subst (λ n. way.borrow-encode_integer_into-in-Some.new ≡ way.if-size-max.out ++ integer_code 5 32 n) most
+            (way.encode_integer_into-in-Some.ensures.value omega omega) in
+        let le : size ≤ start.context.max = omega (known.invariant_of-self.smallest size way.in-Some.is, max_is) in
+        let out_is : Sent start known.fields_of-self.table known.after-match-pending.out all all =
+          elim way.if-size-max.branch [
+            inl w ↦
+              let first = w.encode_integer_into.ensures.value omega omega in
+              let out_ : known.after-match-pending.out
+                  ≡ integer_code 5 32 size ++ integer_code 5 32 start.context.max =
+                way.out-is ∙ last
+                ∙ ap (λ o. o ++ integer_code 5 32 start.context.max)
+                    (w.out-is ∙ first ∙ ap (λ o. o ++ integer_code 5 32 size) known.new-out.ensures.value) in
+              rw out_ (sent _ (two_updates start size all some_ (omega (w.if-size-max.is, most)) small))
+          | inr w ↦
+              let out_ : known.after-match-pending.out ≡ integer_code 5 32 start.context.max =
+                way.out-is ∙ last ∙ ap (λ o. o ++ integer_code 5 32 start.context.max) (w.out-is ∙ known.new-out.ensures.value) in
+              let same : size ≡ start.context.max = omega (w.if-size-max.is, most, le) in
+              rw out_ (sent _ (one_update start size all some_ same (omega (small, same))))
+          ] in
+        rw known.into_iter.ensures.value (way.self-pending-is, refl, huffman_is, out_is)
+    | inr way ↦
+        let out_ : known.after-match-pending.out ≡ [] = way.out-is ∙ known.new-out.ensures.value in
+        rw (known.into_iter.ensures.value, out_)
+          (way.self-pending-is ∙ way.in-None.is, refl, huffman_is, sent [] (nothing_pending start all (was ∙ way.in-None.is)))
+    ]
+
+pub encoder-impl-Encoder-encode-headers-preserved {𝓁} : encoder-impl-Encoder-encode-headers-preserved-goal {𝓁}
+encoder-impl-Encoder-encode-headers-preserved known =
+    let inv = known.headers.invariant in
+    let one = known.header.ensures.code in
+    let keeps = known.header.ensures.keeps in
+    let new_ = known.fields_of-self-2 in
+    let taken : known.headers.headers-iterator ≡ known.in-Some-next.field-0.now ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let context_is : known.borrow-header-2.new.context ≡ new_.table = ap (λ e. e.context) new_.is in
+    let before = known.headers.self-is_built in
+    (sym (ap (λ e. e.pending) new_.is) ∙ keeps.0 ∙ ap (λ e. e.pending) before ∙ inv.0,
+      sym (ap (λ e. e.context.max) new_.is) ∙ keeps.1 ∙ ap (λ e. e.context.max) before ∙ inv.1,
+      sym (ap (λ e. e.huffman) new_.is) ∙ keeps.2 ∙ ap (λ e. e.huffman) before ∙ inv.2,
+      rw one.1
+        (sent_header known.args.self.old known.headers.self-table new_.table known.headers.out one.0 known.args.headers.now
+          known.borrow-next.new known.in-Some-next.field-0.now
+          (subst (Sent known.args.self.old known.headers.self-table known.headers.out known.args.headers.now) taken inv.3)
+          (λ name_short value_short.
+            subst (λ c. Writes one.0 c (known.in-Some-next.field-0.now.0.now, known.in-Some-next.field-0.now.1.now) new_.table)
+              (ap (λ e. e.context) before)
+              (subst (λ c. Writes one.0 known.headers.self.context
+                  (known.in-Some-next.field-0.now.0.now, known.in-Some-next.field-0.now.1.now) c) context_is
+                (one.2 name_short value_short)))))
+
+pub encoder-impl-Encoder-encode-returns-clause-reads_back {𝓁} : encoder-impl-Encoder-encode-returns-clause-reads_back-goal {𝓁}
+encoder-impl-Encoder-encode-returns-clause-reads_back known limit context follows fits short =
+    let inv = known.headers.invariant in
+    let over : known.headers.headers-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None-next.is) in
+    let after : known.args.self.new.context ≡ known.headers.self-table =
+      ap (λ e. e.context) (known.end-self ∙ known.headers.self-is_built) in
+    rw after
+      (sent_all known.args.self.old known.headers.self-table known.headers.out known.args.headers.now
+        (subst (Sent known.args.self.old known.headers.self-table known.headers.out known.args.headers.now) over inv.3)
+        limit context follows fits short)

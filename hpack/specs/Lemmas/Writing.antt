@@ -1,0 +1,208 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What is written the way of the RFC is read back.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.hpack.specs.Internal use Writes, fields, max_integer, rest_of
+from Rattle.hpack.specs.Lemmas.Blocks use
+    after_fields, block_step, fields_are, indexed_is, is_added, is_indexed, is_literal, is_update, name_known, name_string, string_huffman,
+    string_plain, update_is
+from Rattle.hpack.specs.Rfc7541 use
+    Context, Header, continued, digits, entry, huffman, inserted, integer, integer_code, is_nil, name, representation, resized, string
+
+-- ---- Integers
+
+pub digits_read : (left most value : ℕ) (rest : List ℕ) → left ≤ most → value < 128 ^ (left + 1)
+    → continued (suc left) (digits most value ++ rest) ≡ Some (value, rest)
+unfolding continued digits
+digits_read zero zero value rest _ small =
+    let test : ltb value 128 ≡ true = (native.Bool.ltb-eq-true_iff value 128).1 (omega small) in rw test refl
+digits_read zero (suc most) value rest _ small =
+    let test : ltb value 128 ≡ true = (native.Bool.ltb-eq-true_iff value 128).1 (omega small) in rw (test, test) refl
+digits_read (suc left) zero value rest wrong _ = absurd (omega wrong)
+digits_read (suc left) (suc most) value rest le small =
+    let cases : (value < 128) ⊎ (128 ≤ value) = omega in
+    elim cases [
+      inl last ↦
+        let test : ltb value 128 ≡ true = (native.Bool.ltb-eq-true_iff value 128).1 last in rw (test, test) refl
+    | inr more ↦
+        let test : ltb value 128 ≡ false = (native.Bool.ltb-eq-false_iff value 128).1 more in
+        let other : ltb (value % 128 + 128) 128 ≡ false = (native.Bool.ltb-eq-false_iff (value % 128 + 128) 128).1 omega in
+        let sum : suc left + 1 ≡ suc (left + 1) = omega in
+        let power : 128 ^ (suc left + 1) ≡ 128 ^ (left + 1) * 128 =
+          ap (λ n. 128 ^ n) sum ∙ native.Nat.pow-suc 128 (left + 1) in
+        let ih = digits_read left most (value / 128) rest (omega le) (omega (small, power)) in
+        let whole : (value % 128 + 128) % 128 + 128 * (value / 128) ≡ value = omega in
+        rw (test, other, ih, whole) refl
+    ]
+
+pub digits_refused : (left most value : ℕ) (rest : List ℕ) → left ≤ most → 128 ^ left ≤ value
+    → continued left (digits most value ++ rest) ≡ None
+unfolding continued digits
+digits_refused zero most value rest _ _ = refl
+digits_refused (suc left) zero value rest wrong _ = absurd (omega wrong)
+digits_refused (suc left) (suc most) value rest le large =
+    let power : 128 ^ suc left ≡ 128 ^ left * 128 = native.Nat.pow-suc 128 left in
+    let unit : 1 ≤ 128 ^ left = native.Nat.one-le-pow left 128 omega in
+    let test : ltb value 128 ≡ false = (native.Bool.ltb-eq-false_iff value 128).1 (omega (large, power, unit)) in
+    let other : ltb (value % 128 + 128) 128 ≡ false = (native.Bool.ltb-eq-false_iff (value % 128 + 128) 128).1 omega in
+    rw (test, other, digits_refused left most (value / 128) rest (omega le) (omega (large, power))) refl
+
+in_place : (bits k value : ℕ) → value < 2 ^ bits → (k * 2 ^ bits + value) % 2 ^ bits ≡ value
+in_place bits k value small = native.Nat.mul-add-mod_self_right k (2 ^ bits) value ∙ native.Nat.mod-eq_of_lt small
+
+full_plus : (full value : ℕ) → full ≤ value → full + (value - full) ≡ value
+full_plus full value le = omega
+
+-- An integer is read back if it is less than 128 ^ 4 above what the prefix holds, and else refused.
+pub integer_read : (bits k value : ℕ) (rest : List ℕ) → value < 2 ^ bits - 1 + 128 ^ 4
+    → integer bits (integer_code bits (k * 2 ^ bits) value ++ rest) ≡ Some (value, rest)
+unfolding integer
+integer_read bits k value rest small =
+    let full = 2 ^ bits - 1 in
+    let unit : 0 < 2 ^ bits = native.Bits.two-pow-pos bits in
+    let cases : (value < full) ⊎ (full ≤ value) = omega in
+    elim cases [
+      inl short ↦
+        let test : ltb value full ≡ true = (native.Bool.ltb-eq-true_iff value full).1 short in
+        rw (test, in_place bits k value (omega short), test) refl
+    | inr long ↦
+        let test : ltb value full ≡ false = (native.Bool.ltb-eq-false_iff value full).1 long in
+        let same : ltb full full ≡ false = (native.Bool.ltb-eq-false_iff full full).1 omega in
+        rw (test, in_place bits k full (omega unit), same, digits_read 3 9 (value - full) rest omega (omega (small, long)),
+            full_plus full value long) refl
+    ]
+
+pub integer_refused : (bits k value : ℕ) (rest : List ℕ) → 2 ^ bits - 1 + 128 ^ 4 ≤ value
+    → integer bits (integer_code bits (k * 2 ^ bits) value ++ rest) ≡ None
+unfolding integer
+integer_refused bits k value rest large =
+    let full = 2 ^ bits - 1 in
+    let unit : 0 < 2 ^ bits = native.Bits.two-pow-pos bits in
+    let test : ltb value full ≡ false = (native.Bool.ltb-eq-false_iff value full).1 (omega large) in
+    let same : ltb full full ≡ false = (native.Bool.ltb-eq-false_iff full full).1 omega in
+    rw (test, in_place bits k full (omega unit), same, digits_refused 4 9 (value - full) rest omega (omega large)) refl
+
+-- The first octet
+pub code_first : (bits flags value : ℕ) (rest : List ℕ)
+    → (first : ℕ) × (get_elem? (integer_code bits flags value ++ rest) 0 ≡ Some first) × (flags ≤ first)
+      × (first < flags + 2 ^ bits) × (1 ≤ length (integer_code bits flags value))
+code_first bits flags value rest =
+    let full = 2 ^ bits - 1 in
+    let unit : 0 < 2 ^ bits = native.Bits.two-pow-pos bits in
+    let cases : (value < full) ⊎ (full ≤ value) = omega in
+    elim cases [
+      inl short ↦
+        let test : ltb value full ≡ true = (native.Bool.ltb-eq-true_iff value full).1 short in
+        (flags + value, rw test refl, omega, omega short, rw test omega)
+    | inr long ↦
+        let test : ltb value full ≡ false = (native.Bool.ltb-eq-false_iff value full).1 long in
+        (flags + full, rw test refl, omega, omega unit, rw test omega)
+    ]
+
+-- ---- Strings
+
+pub plain_read : (text rest : List ℕ) → length text ≤ max_integer
+    → string ((integer_code 7 0 (length text) ++ text) ++ rest) ≡ Some (text, rest)
+plain_read text rest short =
+    let len = length text in
+    let code_ = integer_code 7 0 len in
+    let first = code_first 7 0 len (text ++ rest) in
+    let whole : (code_ ++ text) ++ rest ≡ code_ ++ (text ++ rest) = append_assoc code_ text rest in
+    let int : integer 7 (code_ ++ (text ++ rest)) ≡ Some (len, text ++ rest) = integer_read 7 0 len (text ++ rest) (omega short) in
+    let fits : len ≤ length (text ++ rest) = grind (lengths) in
+    ap string whole ∙ string_plain (code_ ++ (text ++ rest)) first.0 len (text ++ rest) first.1 (omega first.3) int fits
+    ∙ rw (native.List.take_left text rest, native.List.drop_left text rest) refl
+
+pub coded_read : (coded text rest : List ℕ) → length coded ≤ max_integer → huffman coded ≡ Some text
+    → string ((integer_code 7 128 (length coded) ++ coded) ++ rest) ≡ Some (text, rest)
+coded_read coded text rest short its =
+    let len = length coded in
+    let code_ = integer_code 7 128 len in
+    let first = code_first 7 128 len (coded ++ rest) in
+    let whole : (code_ ++ coded) ++ rest ≡ code_ ++ (coded ++ rest) = append_assoc code_ coded rest in
+    let int : integer 7 (code_ ++ (coded ++ rest)) ≡ Some (len, coded ++ rest) = integer_read 7 1 len (coded ++ rest) (omega short) in
+    let fits : len ≤ length (coded ++ rest) = grind (lengths) in
+    let content : take len (coded ++ rest) ≡ coded = native.List.take_left coded rest in
+    ap string whole
+    ∙ string_huffman (code_ ++ (coded ++ rest)) first.0 len (coded ++ rest) text first.1 first.2 int fits (ap huffman content ∙ its)
+    ∙ rw (native.List.drop_left coded rest) refl
+
+-- ---- Representations
+
+-- Octets that are this string, whatever comes after them
+abbrev pub IsString : (octets text : List ℕ) → Type 0
+IsString octets text = (rest : List ℕ) → string (octets ++ rest) ≡ Some (text, rest)
+
+pub writes_index : (context : Context) (index : ℕ) (header : Header) → index ≤ max_integer
+    → entry context.table index ≡ Some header → Writes (integer_code 7 128 index) context header context
+writes_index context index header small is =
+    let any = code_first 7 128 index [] in
+    (any.4, λ limit at_start rest.
+      let first = code_first 7 128 index rest in
+      let octets = integer_code 7 128 index ++ rest in
+      is_indexed limit at_start context octets first.0 first.1 first.2
+      ∙ indexed_is context octets index rest header (integer_read 7 1 index rest (omega small)) is)
+
+pub writes_name : (context : Context) (index : ℕ) (known : Header) (value_code value : List ℕ) → index ≤ max_integer → 1 ≤ index
+    → entry context.table index ≡ Some known → IsString value_code value
+    → Writes (integer_code 4 0 index ++ value_code) context (known.0, value) context
+writes_name context index known value_code value small some_ is valued =
+    let code_ = integer_code 4 0 index in
+    let any = code_first 4 0 index [] in
+    let size : length (code_ ++ value_code) ≡ length code_ + length value_code = grind (lengths) in
+    (omega (any.4, size), λ limit at_start rest.
+      let first = code_first 4 0 index (value_code ++ rest) in
+      let octets = code_ ++ (value_code ++ rest) in
+      let named : name 4 context octets ≡ Some (known.0, value_code ++ rest) =
+        name_known 4 context octets index (value_code ++ rest) known
+          (integer_read 4 0 index (value_code ++ rest) (omega small)) (omega some_) is in
+      let both_ : fields 4 context octets ≡ Some ((known.0, value), rest) =
+        fields_are 4 context octets known.0 (value_code ++ rest) value rest named (valued rest) in
+      ap (representation limit at_start context) (append_assoc code_ value_code rest)
+      ∙ is_literal limit at_start context octets first.0 first.1 (omega first.3)
+      ∙ ap (after_fields false context) both_)
+
+pub writes_new : (context : Context) (name_code name_ value_code value : List ℕ) → IsString name_code name_
+    → IsString value_code value
+    → Writes ((64 ∷ name_code) ++ value_code) context (name_, value) (inserted (name_, value) context)
+writes_new context name_code name_ value_code value named valued =
+    let size : length ((64 ∷ name_code) ++ value_code) ≡ suc (length name_code) + length value_code = grind (lengths) in
+    (omega size, λ limit at_start rest.
+      let octets = (64 ∷ name_code) ++ (value_code ++ rest) in
+      let after = name_code ++ (value_code ++ rest) in
+      let int : integer 6 octets ≡ Some (0, after) = integer_read 6 1 0 after omega in
+      let first : name 6 context octets ≡ Some (name_, value_code ++ rest) =
+        name_string 6 context octets 0 after int refl ∙ named (value_code ++ rest) in
+      let both_ : fields 6 context octets ≡ Some ((name_, value), rest) =
+        fields_are 6 context octets name_ (value_code ++ rest) value rest first (valued rest) in
+      ap (representation limit at_start context) (append_assoc (64 ∷ name_code) value_code rest)
+      ∙ is_added limit at_start context octets 64 refl omega omega
+      ∙ ap (after_fields true context) both_)
+
+-- ---- Blocks
+
+pub update_read : (limit max : ℕ) (context : Context) (rest : List ℕ) → max ≤ max_integer → max ≤ limit
+    → rest_of limit context (integer_code 5 32 max ++ rest) [] ≡ rest_of limit (resized max context) rest []
+update_read limit max context rest small fits =
+    let octets = integer_code 5 32 max ++ rest in
+    let first = code_first 5 32 max rest in
+    block_step limit context octets [] ([], resized max context, rest)
+      (is_update limit true context octets first.0 first.1 (omega first.3) first.2
+        ∙ update_is limit context octets max rest (integer_read 5 1 max rest (omega small)) fits)
+
+pub header_read : (limit : ℕ) (before after : Context) (octets rest : List ℕ) (headers : List Header) (header : Header)
+    → Writes octets before header after
+    → rest_of limit before (octets ++ rest) headers ≡ rest_of limit after rest (headers ++ [ header ])
+header_read limit before after octets rest headers header it =
+    block_step limit before (octets ++ rest) headers ([ header ], after, rest) (it.1 limit (is_nil headers) rest)

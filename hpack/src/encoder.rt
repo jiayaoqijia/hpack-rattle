@@ -1,0 +1,184 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The encoder.
+
+use crate::DEFAULT_TABLE_SIZE;
+use crate::huffman;
+use crate::table::Table;
+use std::marker::Model;
+
+/// The largest number that has at most five octets with any prefix. A decoder may refuse longer ones.
+const MAX_INTEGER: usize = 268435455;
+
+/// Writes an integer whose prefix has `prefix_size` bits. The first octet has the bits of `leading_bits` above that.
+pub fn encode_integer_into(value: usize, prefix_size: u8, leading_bits: u8, writer: &mut Vec<u8>)
+    ensures {
+        1 ≤ prefix_size → prefix_size ≤ 8 →
+            writer.new
+            ≡ writer.old
+                ++ specs.integer_code prefix_size (leading_bits / 2 ^ prefix_size * 2 ^ prefix_size) value
+    }
+{
+    let bits = if prefix_size >= 8 { 8 } else { prefix_size as u32 };
+    let full = (1usize << bits) - 1;
+    let flags = (leading_bits as usize >> bits) << bits;
+    if value < full {
+        writer.push((flags + value) as u8);
+        return;
+    }
+    writer.push((flags + full) as u8);
+    let mut left = value - full;
+    'digits: while left >= 128 {
+        writer.push((left % 128 + 128) as u8);
+        left /= 128;
+    }
+    writer.push(left as u8);
+}
+
+/// The same into a new `Vec`, with no other bits in the first octet.
+pub fn encode_integer(value: usize, prefix_size: u8) -> Vec<u8>
+    ensures { 1 ≤ prefix_size → prefix_size ≤ 8 → result ≡ specs.integer_code prefix_size 0 value }
+{
+    let mut out = Vec::new();
+    encode_integer_into(value, prefix_size, 0, &mut out);
+    out
+}
+
+/// Encodes the header lists of one connection, in their order.
+///
+/// A contract sees the dynamic table with its maximum size, the smallest maximum size that it was given since the last
+/// block, and whether strings may use the Huffman code.
+#[derive(Drop)]
+pub struct Encoder {
+    table: Table,
+    pending: Option<usize>,
+    huffman: bool,
+
+    ghost small: { table.max ≤ 268435455 },
+    ghost smallest: { (size : ℕ) → pending ≡ Some size → size ≤ table.max },
+}
+
+impl Model for Encoder {
+    ghost Value = { specs.Encoding };
+    ghost Encoder = {
+        λ table pending huffman. record { context = table; pending = pending; huffman = huffman }
+    };
+}
+
+impl Encoder {
+    /// An encoder with an empty dynamic table, whose maximum size is 4096, as at the start of an HTTP/2 connection. It
+    /// doesn't use the Huffman code.
+    pub fn new() -> Encoder
+        ensures {
+            result ≡ record { context = record { max = 4096; table = [] }; pending = None; huffman = false }
+        }
+    {
+        Encoder { table: Table::new(DEFAULT_TABLE_SIZE), pending: None, huffman: false }
+    }
+
+    /// Whether strings are written in the Huffman code where that is shorter. The Rust crate never does that.
+    pub fn set_huffman(&mut self, huffman: bool)
+        ensures { self.new ≡ record self.old { huffman = huffman } }
+    {
+        self.huffman = huffman;
+    }
+
+    /// Sets the maximum size of the dynamic table. It has to be at most the limit that the other side has set. The next
+    /// block tells the other side of it. A size above 268,435,455 counts as that.
+    pub fn set_max_table_size(&mut self, new_max_size: usize)
+        ensures size { self.new.context.max ≡ min new_max_size 268435455 }
+        ensures follows { (context : specs.Context) → specs.Follows self.old context → specs.Follows self.new context }
+        ensures keeps { self.new.huffman ≡ self.old.huffman }
+    {
+        let max = if new_max_size < MAX_INTEGER { new_max_size } else { MAX_INTEGER };
+        self.table.set_max(max);
+        self.pending = match self.pending {
+            Some(size) => Some(if size < max { size } else { max }),
+            None => Some(max),
+        };
+    }
+
+    /// The block for a header list.
+    ///
+    /// A header field that is in one of the tables is written as its index. Of others, one whose name is in no table is
+    /// written with incremental indexing, and one whose name is known without indexing.
+    pub fn encode(&mut self, headers: &[(&[u8], &[u8])]) -> Vec<u8>
+        ensures reads_back {
+            (limit : ℕ) (context : specs.Context)
+            → specs.Follows self.old context → self.old.context.max ≤ limit
+            → specs.AllShort (specs.plain headers.now)
+            → specs.decode limit context result ≡ Some (specs.plain headers.now, self.new.context)
+        }
+        ensures keeps {
+            (self.new.pending ≡ None) × (self.new.context.max ≡ self.old.context.max)
+            × (self.new.huffman ≡ self.old.huffman)
+        }
+    {
+        let mut out = Vec::new();
+        if let Some(size) = self.pending {
+            let max = self.table.max();
+            if size < max {
+                encode_integer_into(size, 5, 0x20, &mut out);
+            }
+            encode_integer_into(max, 5, 0x20, &mut out);
+            self.pending = None;
+        }
+        'headers: for header in headers {
+            self.header(header.0, header.1, &mut out);
+        }
+        out
+    }
+
+    /// One header field
+    fn header(&mut self, name: &[u8], value: &[u8], out: &mut Vec<u8>)
+        ensures code {
+            (octets : List ℕ) × (out.new ≡ out.old ++ octets)
+            × ((length name.now ≤ 268435455) → (length value.now ≤ 268435455) →
+                specs.Writes octets self.old.context (name.now, value.now) self.new.context)
+        }
+        ensures keeps {
+            (self.new.pending ≡ self.old.pending) × (self.new.context.max ≡ self.old.context.max)
+            × (self.new.huffman ≡ self.old.huffman)
+        }
+    {
+        self.table.laws();
+        match self.table.find(name, value) {
+            Some((index, true)) => encode_integer_into(index, 7, 0x80, out),
+            Some((index, false)) => {
+                encode_integer_into(index, 4, 0, out);
+                encode_string(value, self.huffman, out);
+            }
+            None => {
+                out.push(0x40);
+                encode_string(name, self.huffman, out);
+                encode_string(value, self.huffman, out);
+                self.table.insert(name.to_vec(), value.to_vec());
+            }
+        }
+    }
+}
+
+/// A string literal
+fn encode_string(text: &[u8], huffman: bool, out: &mut Vec<u8>)
+    ensures {
+        (octets : List ℕ) × (out.new ≡ out.old ++ octets)
+        × ((length text.now ≤ 268435455) →
+            (rest : List ℕ) → specs.string (octets ++ rest) ≡ Some (text.now, rest))
+    }
+{
+    if huffman {
+        let len = huffman::encoded_len(text);
+        if len < text.len() {
+            let mut coded = Vec::with_capacity(len);
+            huffman::encode_into(text, &mut coded);
+            if coded.len() < text.len() {
+                encode_integer_into(coded.len(), 7, 0x80, out);
+                out.extend_from_slice(coded.as_slice());
+                return;
+            }
+        }
+    }
+    encode_integer_into(text.len(), 7, 0, out);
+    out.extend_from_slice(text);
+}

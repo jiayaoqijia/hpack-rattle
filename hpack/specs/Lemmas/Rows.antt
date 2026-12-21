@@ -1,0 +1,73 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Arithmetic on rows of bits, each given by their count and by a number
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+
+pub two : (n : ℕ) → 0 < 2 ^ n
+two n = native.Bits.two-pow-pos n
+
+pub pow-split : (a b : ℕ) → a ≤ b → 2 ^ b ≡ 2 ^ (b - a) * 2 ^ a
+pow-split a b le = let sum : b ≡ b - a + a = omega in ap (λ n. 2 ^ n) sum ∙ native.Nat.pow-add 2 (b - a) a
+
+pub pow256 : (n : ℕ) → 256 ^ n ≡ 2 ^ (8 * n)
+pow256 zero = refl
+pow256 (suc n) =
+    let sum : 8 * suc n ≡ 8 * n + 8 = omega in
+    native.Nat.pow-suc 256 n ∙ rw (pow256 n, sum, native.Nat.pow-add 2 (8 * n) 8) refl
+
+-- Two rows of bits, one after the other
+pub two_parts_high : (q p r : ℕ) → r < p → (q * p + r) / p ≡ q
+two_parts_high q p r small =
+    native.Nat.mul-add-div_right omega q r ∙ rw (native.Nat.div-eq_of_lt small) (native.Nat.add-zero q)
+
+pub two_parts_low : (q p r : ℕ) → r < p → (q * p + r) % p ≡ r
+two_parts_low q p r small = native.Nat.mul-add-mod_self_right q p r ∙ native.Nat.mod-eq_of_lt small
+
+-- The first bits of the first `count` bits
+pub front_bits : (bits count more rest length : ℕ) → rest < 2 ^ more → length ≤ count
+    → (bits * 2 ^ more + rest) / 2 ^ (count + more - length) ≡ bits / 2 ^ (count - length)
+front_bits bits count more rest length small le =
+    let sum : count + more - length ≡ more + (count - length) = omega in
+    rw (sum, native.Nat.pow-add 2 more (count - length),
+        ← native.Nat.div-div-eq-div-mul (bits * 2 ^ more + rest) (2 ^ more) (2 ^ (count - length)),
+        two_parts_high bits (2 ^ more) rest small) refl
+
+-- And what comes after those
+pub rest_bits : (bits count more rest length : ℕ) → rest < 2 ^ more → length ≤ count
+    → (bits * 2 ^ more + rest) % 2 ^ (count + more - length) ≡ bits % 2 ^ (count - length) * 2 ^ more + rest
+rest_bits bits count more rest length small le =
+    let sum : count + more - length ≡ count - length + more = omega in
+    let part = 2 ^ (count - length) in
+    let q = bits / part in
+    let m = bits % part in
+    let below : m < part = native.Nat.mod-lt bits (two (count - length)) in
+    let whole : bits ≡ q * part + m = sym (native.Nat.div-add-mod' bits part) in
+    let bound : m * 2 ^ more + rest < part * 2 ^ more =
+      let most : suc m * 2 ^ more ≤ part * 2 ^ more = native.Nat.mul-le-mul_right (2 ^ more) below in
+      omega (most, small) in
+    let split : bits * 2 ^ more + rest ≡ q * (part * 2 ^ more) + (m * 2 ^ more + rest) =
+      ap (λ b. b * 2 ^ more + rest) whole ∙ omega in
+    rw (sum, native.Nat.pow-add 2 (count - length) more, split)
+      (two_parts_low q (part * 2 ^ more) (m * 2 ^ more + rest) bound)
+
+-- The first bits of a code that is how these bits begin
+pub nested_front : (bits count short long : ℕ) → short ≤ long → long ≤ count
+    → bits / 2 ^ (count - long) / 2 ^ (long - short) ≡ bits / 2 ^ (count - short)
+nested_front bits count short long le fits =
+    let sum : count - short ≡ count - long + (long - short) = omega in
+    native.Nat.div-div-eq-div-mul bits (2 ^ (count - long)) (2 ^ (long - short))
+    ∙ rw (sum, native.Nat.pow-add 2 (count - long) (long - short)) refl
+
+pub code_of_front : (code count rest : ℕ) → rest < 2 ^ count → (code * 2 ^ count + rest) / 2 ^ count ≡ code
+code_of_front code count rest small = two_parts_high code (2 ^ count) rest small

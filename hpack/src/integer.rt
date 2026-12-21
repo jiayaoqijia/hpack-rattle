@@ -1,0 +1,44 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Integers with a prefix (section 5.1).
+
+use crate::decoder::{DecoderError, IntegerDecodingError};
+
+/// The integer at the start of `buf`, whose prefix has `prefix_size` bits, and how many octets it takes.
+#[inline]
+pub(crate) fn decode_integer(buf: &[u8], prefix_size: u32) -> Result<(usize, usize), DecoderError>
+    requires { (1 ≤ prefix_size) × (prefix_size ≤ 8) }
+    ensures reads {
+        (it : ℕ × ℕ) → result ≡ Ok it →
+            (specs.integer prefix_size buf.now ≡ Some (it.0, drop it.1 buf.now))
+            × (1 ≤ it.1) × (it.1 ≤ length buf.now)
+    }
+    ensures small { (it : ℕ × ℕ) → result ≡ Ok it → it.0 < 268435711 }
+    ensures refuses { (e : types.decoder-DecoderError) → result ≡ Err e → specs.integer prefix_size buf.now ≡ None }
+{
+    if buf.is_empty() {
+        return Err(DecoderError::IntegerDecodingError(IntegerDecodingError::NotEnoughOctets));
+    }
+    let full = (1usize << prefix_size) - 1;
+    let prefix = buf[0] as usize & full;
+    if prefix < full {
+        return Ok((prefix, 1));
+    }
+    let mut value: usize = 0;
+    let mut scale: usize = 1;
+    let mut i = 1;
+    'octets: while i < buf.len() {
+        let octet = buf[i] as usize;
+        i += 1;
+        value += (octet % 128) * scale;
+        if octet < 128 {
+            return Ok((full + value, i));
+        }
+        if i == 5 {
+            return Err(DecoderError::IntegerDecodingError(IntegerDecodingError::TooManyOctets));
+        }
+        scale *= 128;
+    }
+    Err(DecoderError::IntegerDecodingError(IntegerDecodingError::NotEnoughOctets))
+}

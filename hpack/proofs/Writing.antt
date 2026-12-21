@@ -1,0 +1,139 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the Huffman encoder has written
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, bit_and, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from native.Bits use bit_and-two-pow-sub-one
+from Rattle.hpack.specs.Internal use IsHuffman, codes
+from Rattle.hpack.specs.Lemmas.Octets use number_push
+from Rattle.hpack.specs.Lemmas.Rows use two, two_parts_high, two_parts_low
+from Rattle.hpack.specs.Lemmas.Huffman use code_sound
+from Rattle.hpack.specs.Rfc7541 use code, code_length, number
+
+-- The octets so far and then `count` bits are the codes of the symbols before `left`.
+abbrev pub Wrote : (out0 out text left : List ℕ) (count bits : ℕ) → Type 0
+Wrote out0 out text left count bits =
+    (octets : List ℕ) × (before : List ℕ) × (out ≡ out0 ++ octets) × (before ++ left ≡ text)
+    × (8 * length octets + count ≡ (codes before).0) × (number octets * 2 ^ count + bits ≡ (codes before).1)
+    × (bits < 2 ^ count)
+
+pub codes_push : (text : List ℕ) (s : ℕ)
+    → codes (text ++ [ s ]) ≡ ((codes text).0 + code_length s, (codes text).1 * 2 ^ code_length s + code s)
+unfolding codes
+codes_push [] s =
+    let a : code_length s + 0 ≡ 0 + code_length s = omega in
+    let b : code s * 2 ^ 0 + 0 ≡ 0 * 2 ^ code_length s + code s = omega in
+    rw (a, b) refl
+codes_push (x ∷ rest) s =
+    let l = code_length s in
+    let more = codes rest in
+    let a : code_length x + (more.0 + l) ≡ code_length x + more.0 + l = omega in
+    let b : code x * 2 ^ (more.0 + l) + (more.1 * 2 ^ l + code s) ≡ (code x * 2 ^ more.0 + more.1) * 2 ^ l + code s =
+      rw (native.Nat.pow-add 2 more.0 l) omega in
+    rw (codes_push rest s, a, b) refl
+
+pub begun : (out0 text : List ℕ) → Wrote out0 out0 text text 0 0
+unfolding codes number
+begun out0 text = ([], [], sym (append-nil out0), refl, refl, refl, omega)
+
+pub code_added : (out0 out text left : List ℕ) (count bits s : ℕ) → s < 256 → Wrote out0 out text (s ∷ left) count bits
+    → Wrote out0 out text left (count + code_length s) (bits * 2 ^ code_length s + code s)
+code_added out0 out text left count bits s byte it =
+    let l = code_length s in
+    let push = codes_push it.1 s in
+    let small = (code_sound s omega).2 in
+    let most : suc bits * 2 ^ l ≤ 2 ^ count * 2 ^ l = native.Nat.mul-le-mul_right (2 ^ l) it.6 in
+    let value : number it.0 * 2 ^ (count + l) + (bits * 2 ^ l + code s) ≡ (codes it.1).1 * 2 ^ l + code s =
+      let step : number it.0 * (2 ^ count * 2 ^ l) + (bits * 2 ^ l + code s) ≡ (number it.0 * 2 ^ count + bits) * 2 ^ l + code s =
+        omega in
+      rw (native.Nat.pow-add 2 count l) (step ∙ ap (λ n. n * 2 ^ l + code s) it.5) in
+    (it.0, it.1 ++ [ s ], it.2, append_assoc it.1 [ s ] left ∙ it.3,
+      omega (it.4, ap (λ c. c.0) push), value ∙ sym (ap (λ c. c.1) push),
+      rw (native.Nat.pow-add 2 count l) (omega (most, small)))
+
+pub octet_written : (out0 out text left : List ℕ) (count bits : ℕ) → 8 ≤ count → Wrote out0 out text left count bits
+    → (bits / 2 ^ (count - 8) < 256) × Wrote out0 (out ++ [ bits / 2 ^ (count - 8) ]) text left (count - 8) (bits % 2 ^ (count - 8))
+octet_written out0 out text left count bits enough it =
+    let less = count - 8 in
+    let p = 2 ^ less in
+    let q = bits / p in
+    let m = bits % p in
+    let sum : count ≡ 8 + less = omega enough in
+    let power : 2 ^ count ≡ 2 ^ 8 * p = ap (λ n. 2 ^ n) sum ∙ native.Nat.pow-add 2 8 less in
+    let whole : q * p + m ≡ bits = native.Nat.div-add-mod' bits p in
+    let small : q < 2 ^ 8 = (native.Nat.div-lt_iff_lt-mul {x = bits} {y = 2 ^ 8} (two less)).1 (subst (λ n. bits < n) power it.6) in
+    let size : length (it.0 ++ [ q ]) ≡ length it.0 + 1 = grind (lengths) in
+    let value : (number it.0 * 256 + q) * p + m ≡ number it.0 * 2 ^ count + bits =
+      let step : (number it.0 * 256 + q) * p + m ≡ number it.0 * (2 ^ 8 * p) + (q * p + m) = omega in
+      step ∙ rw (sym power, whole) refl in
+    (omega small,
+      (it.0 ++ [ q ], it.1, ap (λ o. o ++ [ q ]) it.2 ∙ append_assoc out0 it.0 [ q ], it.3,
+        omega (size, it.4, enough), ap (λ n. n * p + m) (number_push it.0 q) ∙ value ∙ it.5,
+        native.Nat.mod-lt bits (two less)))
+
+pub finished : (out0 out text : List ℕ) (count bits : ℕ) → 0 < count → count < 8 → Wrote out0 out text [] count bits
+    → (octets : List ℕ) × (out ++ [ (bits + 1) * 2 ^ (8 - count) - 1 ] ≡ out0 ++ octets) × IsHuffman octets text
+finished out0 out text count bits some_ few it =
+    let k = 8 - count in
+    let p = 2 ^ k in
+    let last = (bits + 1) * p - 1 in
+    let unit = two k in
+    let same : it.1 ≡ text = sym (append-nil it.1) ∙ it.3 in
+    let power : 2 ^ count * p ≡ 256 =
+      let sum : count + k ≡ 8 = omega few in sym (native.Nat.pow-add 2 count k) ∙ ap (λ n. 2 ^ n) sum in
+    let size : length (it.0 ++ [ last ]) ≡ length it.0 + 1 = grind (lengths) in
+    let last_is : last ≡ bits * p + (p - 1) = omega unit in
+    let bits_is = subst (λ t. 8 * length it.0 + count ≡ (codes t).0) same it.4 in
+    let number_is = subst (λ t. number it.0 * 2 ^ count + bits ≡ (codes t).1) same it.5 in
+    let value : number it.0 * 256 + last ≡ (codes text).1 * p + (p - 1) =
+      let step : number it.0 * (2 ^ count * p) + (bits * p + (p - 1)) ≡ (number it.0 * 2 ^ count + bits) * p + (p - 1) = omega in
+      ap (λ n. number it.0 * n + last) (sym power) ∙ ap (λ n. number it.0 * (2 ^ count * p) + n) last_is ∙ step
+      ∙ ap (λ n. n * p + (p - 1)) number_is in
+    (it.0 ++ [ last ], ap (λ o. o ++ [ last ]) it.2 ∙ append_assoc out0 it.0 [ last ],
+      (k, omega some_, omega (size, bits_is, few), number_push it.0 last ∙ value))
+
+pub finished_even : (out0 out text : List ℕ) (count bits : ℕ) → count ≤ 0 → Wrote out0 out text [] count bits
+    → (octets : List ℕ) × (out ≡ out0 ++ octets) × IsHuffman octets text
+finished_even out0 out text count bits none it =
+    let zero_ : count ≡ 0 = omega none in
+    let same : it.1 ≡ text = sym (append-nil it.1) ∙ it.3 in
+    let no_bits : bits < 2 ^ 0 = subst (λ c. bits < 2 ^ c) zero_ it.6 in
+    let number_is = subst (λ c. number it.0 * 2 ^ c + bits ≡ (codes it.1).1) zero_ it.5 in
+    (it.0, it.2,
+      (0, omega, omega (it.4, zero_, ap (λ t. (codes t).0) same),
+        omega (number_is, no_bits, ap (λ t. (codes t).1) same)))
+
+-- The numbers fit in 64 bits.
+pub code_fits : (count bits s : ℕ) → s < 256 → count < 8 → bits < 2 ^ count
+    → (code_length s ≤ 30) × (bits * 2 ^ code_length s % 2 ^ 64 ≡ bits * 2 ^ code_length s)
+      × (bits * 2 ^ code_length s + code s < 2 ^ 64)
+code_fits count bits s byte small below =
+    let sound = code_sound s omega in
+    let l = code_length s in
+    let one : 2 ^ count ≤ 2 ^ 7 = native.Bits.two-pow-le-two-pow count 7 omega in
+    let other : 2 ^ l ≤ 2 ^ 30 = native.Bits.two-pow-le-two-pow l 30 sound.1 in
+    let few : bits ≤ 2 ^ 7 = omega (below, one) in
+    let most : bits * 2 ^ l ≤ 2 ^ 7 * 2 ^ 30 = native.Nat.mul-le-mul few other in
+    (sound.1, omega most, omega (most, sound.2, other))
+
+pub padding_fits : (count bits k : ℕ) → k ≡ 8 - count → count < 8 → bits < 2 ^ count
+    → ((bits + 1) * 2 ^ k % 2 ^ 64 ≡ (bits + 1) * 2 ^ (8 - count)) × (1 ≤ (bits + 1) * 2 ^ (8 - count))
+      × ((bits + 1) * 2 ^ (8 - count) ≤ 2 ^ 8)
+padding_fits count bits k is few below =
+    let sum : count + (8 - count) ≡ 8 = omega few in
+    let power : 2 ^ count * 2 ^ (8 - count) ≡ 2 ^ 8 = sym (native.Nat.pow-add 2 count (8 - count)) ∙ ap (λ n. 2 ^ n) sum in
+    let most : (bits + 1) * 2 ^ (8 - count) ≤ 2 ^ count * 2 ^ (8 - count) =
+      native.Nat.mul-le-mul_right (2 ^ (8 - count)) (omega below) in
+    let least : 1 * 2 ^ (8 - count) ≤ (bits + 1) * 2 ^ (8 - count) = native.Nat.mul-le-mul_right (2 ^ (8 - count)) omega in
+    let unit = two (8 - count) in
+    rw is (omega (most, power), omega (least, unit), omega (most, power))

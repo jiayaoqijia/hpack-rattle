@@ -1,0 +1,12 @@
+{
+  "name": "hpack-rattle",
+  "version": "0.1.0",
+  "description": "Use hpack-rattle, proved HPACK header compression (RFC 7541) of HTTP/2 for Rattle: a decoder that computes exactly the function which the RFC defines, and an encoder whose blocks it reads back.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/hpack-rattle",
+  "repository": "https://github.com/jiayaoqijia/hpack-rattle"
+}

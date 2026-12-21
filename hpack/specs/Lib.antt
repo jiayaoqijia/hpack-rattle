@@ -1,0 +1,53 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Rfc7541.antt` is the definition, and `Tables.antt` has the RFC's two tables. This file has what the contracts say
+-- besides.
+
+pub mod Tables
+pub mod Rfc7541
+pub mod Internal
+pub mod Lemmas
+
+unfoldable pub from Rfc7541 use *
+unfoldable pub from Tables use *
+unfoldable pub from Internal use IsHuffman, Kept, Writes, codes, fields, max_integer
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, leb, length, min, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌,
+    ◌≤◌
+from RattleOwnership.References use RefValue
+
+-- ---- What the encoder writes
+
+-- All names and values are short enough for the limit on integers.
+abbrev pub AllShort : List Header → Type 0
+AllShort [] = ⊤
+AllShort (header ∷ rest) = (length header.0 ≤ max_integer) × (length header.1 ≤ max_integer) × AllShort rest
+
+-- Headers that are given by reference
+abbrev pub plain : List (RefValue (List ℕ) × RefValue (List ℕ)) → List Header
+plain [] = []
+plain (header ∷ rest) = (header.0.now, header.1.now) ∷ plain rest
+
+-- ---- What an encoder and a decoder remember
+
+-- An encoder. `pending` is the smallest maximum size that it was given since its last block, if any.
+pub record Encoding : Type 0 where
+  pub context : Context
+  pub pending : Option ℕ
+  pub huffman : Bool
+
+-- What a decoder that read all blocks of this encoder has as its context
+abbrev pub Follows : Encoding → Context → Type 0
+Follows encoder context = elim encoder.pending [
+    None ↦ context ≡ encoder.context
+  | Some smallest ↦ evicted smallest context.table ≡ encoder.context.table
+  ]
+
+-- A decoder. `limit` is the limit of the protocol, and `max_list` that for the size of a header list.
+pub record Decoding : Type 0 where
+  pub context : Context
+  pub limit : ℕ
+  pub max_list : ℕ

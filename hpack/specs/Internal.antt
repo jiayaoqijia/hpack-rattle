@@ -1,0 +1,72 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What only the proofs speak of.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.hpack.specs.Rfc7541 use Context, Header, block, code, code_length, digits, name, number, representation, string, symbols, table_size
+from Rattle.hpack.types use tables-ENDS
+
+-- What `continued` gives, if the octets before gave `low`, and `scale` is 128 to the power of their count
+abbrev pub with_low : (low scale : ℕ) → Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+with_low low scale more = elim more [ None ↦ None | Some it ↦ Some (low + scale * it.0, it.1) ]
+
+abbrev pub after_digits : (most value : ℕ) → List ℕ
+after_digits most value = digits most value
+
+-- What `count` bits and then these octets stand for in the Huffman code
+abbrev pub tail : (count bits : ℕ) → List ℕ → Option (List ℕ)
+tail count bits octets =
+    let all = count + 8 * length octets in
+    symbols all all (bits * 256 ^ length octets + number octets)
+
+abbrev pub prefixed : List ℕ → Option (List ℕ) → Option (List ℕ)
+prefixed text more = elim more [ None ↦ None | Some it ↦ Some (text ++ it) ]
+
+-- What is left of a block
+abbrev pub rest_of : (limit : ℕ) → Context → List ℕ → List Header → Option (List Header × Context)
+rest_of limit context octets headers = block (length octets) limit context octets headers
+
+-- The tables of the code
+abbrev pub ends : List ℕ
+ends = tables-ENDS
+
+-- The codes of these octets, one after another: how many bits, and what number they are
+unfoldable pub codes : List ℕ → ℕ × ℕ
+codes [] = (0, 0)
+codes (symbol ∷ rest) =
+    let more = codes rest in (code_length symbol + more.0, code symbol * 2 ^ more.0 + more.1)
+
+-- `octets` are the codes of `text`, and then ones up to the end of the last octet.
+abbrev pub IsHuffman : (octets text : List ℕ) → Type 0
+IsHuffman octets text =
+    let bits = codes text in
+    (padding : ℕ) × (padding < 8) × (8 * length octets ≡ bits.0 + padding)
+    × (number octets ≡ bits.1 * 2 ^ padding + (2 ^ padding - 1))
+
+-- What the decoder has of the header fields `out`: all of them, if they fit in `max` with `room` left, and otherwise some
+abbrev pub Kept : (max : ℕ) (out : List Header) (fits : Bool) (headers : List Header) (room : ℕ) → Type 0
+Kept max out fits headers room =
+    (fits ≡ true → (headers ≡ out) × (max ≡ table_size out + room)) × (fits ≡ false → max < table_size out)
+
+-- A literal header field, before it becomes a step
+abbrev pub fields : (bits : ℕ) → Context → List ℕ → Option (Header × List ℕ)
+fields bits context octets =
+    elim (name bits context octets) [
+      None ↦ None
+    | Some named ↦
+        elim (string named.1) [ None ↦ None | Some valued ↦ Some ((named.0, valued.0), valued.1) ]
+    ]
+
+-- An integer that has at most five octets with any prefix
+abbrev pub max_integer : ℕ
+max_integer = 268435455
+
+-- These octets are a representation of `header`, wherever in a block, which leads from one context to the next.
+abbrev pub Writes : (octets : List ℕ) (before : Context) (header : Header) (after : Context) → Type 0
+Writes octets before header after =
+    (1 ≤ length octets)
+    × ((limit : ℕ) (at_start : Bool) (rest : List ℕ)
+        → representation limit at_start before (octets ++ rest) ≡ Some ([ header ], after, rest))

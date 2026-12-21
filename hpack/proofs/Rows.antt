@@ -1,0 +1,172 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The tables of the code have the right entries. The proof checker computes each of them.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.hpack.crate.contracts {𝓁} use
+    tables-CODES-value, tables-ENDS-value, tables-FIRSTS-value, tables-LENGTHS-value, tables-STARTS-value, tables-SYMBOLS-value, tables-WIDTHS-value
+from Rattle.hpack.specs.Rfc7541 use code, code_length
+from Rattle.hpack.specs.Tables use huffman_table
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.Bool use all_below, of_all_below
+
+-- The first window of a row, and how many symbols it has
+abbrev pub start : ℕ → ℕ
+start zero = 0
+start (suc row) = get_or tables-ENDS-value row 0
+
+abbrev size : ℕ → ℕ
+size row = get_or (tables-STARTS-value ++ [ 257 ]) (suc row) 0 - get_or tables-STARTS-value row 0
+
+abbrev symbol_ok : (row k : ℕ) → Bool
+symbol_ok row k =
+    let symbol = get_or tables-SYMBOLS-value (get_or tables-STARTS-value row 0 + k) 0 in
+    ltb symbol 257 && eqb (code symbol) (get_or tables-FIRSTS-value row 0 + k)
+      && eqb (code_length symbol) (get_or tables-WIDTHS-value row 0)
+
+abbrev row_ok : ℕ → Bool
+row_ok row =
+    let width = get_or tables-WIDTHS-value row 0 in
+    let first = get_or tables-FIRSTS-value row 0 in
+    leb 1 width && leb width 30 && leb (get_or tables-STARTS-value row 0 + size row) 257
+      && eqb (start row) (first * 2 ^ (30 - width))
+      && eqb (get_or tables-ENDS-value row 0) ((first + size row) * 2 ^ (30 - width))
+      && all_below (size row) (symbol_ok row)
+
+rows_ok : all_below 21 row_ok ≡ true
+unfolding huffman_table
+rows_ok = refl
+
+abbrev byte_ok : ℕ → Bool
+byte_ok symbol = eqb (get_or tables-CODES-value symbol 0) (code symbol) && eqb (get_or tables-LENGTHS-value symbol 0) (code_length symbol)
+
+bytes_ok : all_below 256 byte_ok ≡ true
+unfolding huffman_table
+bytes_ok = refl
+
+-- ---- What the checks say
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b e = (refl, e)
+both false b e = absurd (grind only e)
+
+le : (a b : ℕ) → leb a b ≡ true → a ≤ b
+le a b = (native.Bool.leb-eq-true_iff a b).0
+
+lt : (a b : ℕ) → ltb a b ≡ true → a < b
+lt a b = (native.Bool.ltb-eq-true_iff a b).0
+
+eq : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+eq a b = (native.Bool.eqb-eq-true_iff a b).0
+
+pub value_at : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → get_or xs i 0 ≡ x
+value_at [] i x is = absurd (grind only is)
+value_at (y ∷ rest) zero x is = grind only is
+value_at (y ∷ rest) (suc i) x is = value_at rest i x (grind only is)
+
+-- The code of a byte
+pub code_at : (symbol code_is length_is : ℕ) → symbol < 256 → get_elem? tables-CODES-value symbol ≡ Some code_is
+    → get_elem? tables-LENGTHS-value symbol ≡ Some length_is → (code_is ≡ code symbol) × (length_is ≡ code_length symbol)
+code_at symbol c l small is_code is_length =
+    let parts = both _ _ (of_all_below 256 byte_ok bytes_ok symbol small) in
+    (sym (value_at tables-CODES-value symbol c is_code) ∙ eq _ _ parts.0,
+      sym (value_at tables-LENGTHS-value symbol l is_length) ∙ eq _ _ parts.1)
+
+pub length_at : (symbol length_is : ℕ) → symbol < 256
+    → get_elem? tables-LENGTHS-value symbol ≡ Some length_is → length_is ≡ code_length symbol
+length_at symbol l small is_length =
+    let parts = both _ _ (of_all_below 256 byte_ok bytes_ok symbol small) in
+    sym (value_at tables-LENGTHS-value symbol l is_length) ∙ eq _ _ parts.1
+
+-- A row, and a window from its first one on and below the next row's
+pub record Row (row window width first from_symbol : ℕ) : Type 0 where
+  pub width_low : 1 ≤ width
+  pub width_high : width ≤ 30
+  pub not_below : first ≤ window / 2 ^ (30 - width)
+  pub inside : from_symbol + (window / 2 ^ (30 - width) - first) < 257
+  pub symbol_is : (symbol : ℕ)
+      → get_elem? tables-SYMBOLS-value (from_symbol + (window / 2 ^ (30 - width) - first)) ≡ Some symbol
+      → (symbol < 257) × (code_length symbol ≡ width) × (code symbol ≡ window / 2 ^ (30 - width))
+
+pub row_at : (row window width first from_symbol : ℕ) → row < 21
+    → get_elem? tables-WIDTHS-value row ≡ Some width → get_elem? tables-FIRSTS-value row ≡ Some first
+    → get_elem? tables-STARTS-value row ≡ Some from_symbol
+    → start row ≤ window → window < get_or tables-ENDS-value row 0
+    → Row row window width first from_symbol
+row_at row window width first from_symbol small is_width is_first is_start low high =
+    let w = value_at tables-WIDTHS-value row width is_width in
+    let f = value_at tables-FIRSTS-value row first is_first in
+    let s = value_at tables-STARTS-value row from_symbol is_start in
+    let p1 = both _ _ (of_all_below 21 row_ok rows_ok row small) in
+    let p2 = both _ _ p1.0 in
+    let p3 = both _ _ p2.0 in
+    let p4 = both _ _ p3.0 in
+    let p5 = both _ _ p4.0 in
+    let code_ = window / 2 ^ (30 - width) in
+    let unit : 0 < 2 ^ (30 - width) = native.Bits.two-pow-pos (30 - width) in
+    let low_code : first ≤ code_ =
+      (native.Nat.le-div_iff_mul-le {y = window} unit).1
+        (subst (λ n. n ≤ window) (eq _ _ p3.1 ∙ rw (w, f) refl) low) in
+    let high_code : code_ < first + size row =
+      native.Nat.lt_of_mul-lt-mul_right (2 ^ (30 - width))
+        (native.Nat.lt_of_le_of_lt (native.Nat.div-mul-le_self window (2 ^ (30 - width)))
+          (subst (λ n. window < n) (eq _ _ p2.1 ∙ rw (w, f) refl) high)) in
+    let most : from_symbol + size row ≤ 257 = subst (λ n. n + size row ≤ 257) s (le _ _ p4.1) in
+    let k = code_ - first in
+    let good = both _ _ (of_all_below (size row) (symbol_ok row) p1.1 k (omega (low_code, high_code))) in
+    let good2 = both _ _ good.0 in
+    record {
+      width_low = subst (λ n. 1 ≤ n) w (le _ _ p5.0);
+      width_high = subst (λ n. n ≤ 30) w (le _ _ p5.1);
+      not_below = low_code;
+      inside = omega (low_code, high_code, most);
+      symbol_is = λ symbol is.
+        let its : get_or tables-SYMBOLS-value (get_or tables-STARTS-value row 0 + k) 0 ≡ symbol =
+          ap (λ n. get_or tables-SYMBOLS-value (n + k) 0) s ∙ value_at tables-SYMBOLS-value (from_symbol + k) symbol is in
+        (subst (λ n. n < 257) its (lt _ _ good2.0),
+          sym (ap code_length its) ∙ eq _ _ good.1 ∙ w,
+          sym (ap code its) ∙ eq _ _ good2.1 ∙ ap (λ n. n + k) f ∙ omega low_code);
+    }
+
+pub last_end : get_or tables-ENDS-value 20 0 ≡ 2 ^ 30
+last_end = refl
+
+pub start_from : (row window : ℕ) → ((before : ℕ) → suc before ≡ row → get_or tables-ENDS-value before 0 ≤ window)
+    → start row ≤ window
+start_from zero window _ = omega
+start_from (suc row) window before = before row refl
+
+-- The row that the loop has found, with what the code reads from the tables
+pub found_row : (row window width length first from_symbol code_is : ℕ) → row ≤ 20 → window < 2 ^ 30
+    → ((before : ℕ) → suc before ≡ row → get_or tables-ENDS-value before 0 ≤ window)
+    → (20 ≤ row) ⊎ ((end : ℕ) × (get_elem? tables-ENDS-value row ≡ Some end) × (window < end))
+    → get_elem? tables-WIDTHS-value row ≡ Some width → length ≡ width
+    → get_elem? tables-FIRSTS-value row ≡ Some first → get_elem? tables-STARTS-value row ≡ Some from_symbol
+    → code_is ≡ window / 2 ^ (30 - length)
+    → (code_is ≡ window / 2 ^ (30 - width)) × Row row window width first from_symbol
+found_row row window width length first from_symbol code_is small below before stop is_width same is_first is_start is_code =
+    let high : window < get_or tables-ENDS-value row 0 =
+      elim stop [
+        inl last ↦
+          let twenty : 20 ≡ row = omega (small, last) in
+          subst (λ r. window < get_or tables-ENDS-value r 0) twenty (subst (λ n. window < n) (sym last_end) below)
+      | inr it ↦ subst (λ n. window < n) (sym (value_at tables-ENDS-value row it.0 it.1)) it.2
+      ] in
+    (is_code ∙ rw same refl,
+      row_at row window width first from_symbol omega is_width is_first is_start (start_from row window before) high)
+
+abbrev pub symbols_of : List ℕ
+symbols_of = tables-SYMBOLS-value

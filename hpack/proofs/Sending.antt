@@ -1,0 +1,126 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loop of the encoder, and what a decoder has that follows it
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.hpack.specs use AllShort, Encoding, Follows, max_integer, plain
+from Rattle.hpack.specs.Internal use Writes, rest_of
+from Rattle.hpack.specs.Lemmas.Blocks use block_nil
+from Rattle.hpack.specs.Lemmas.Eviction use evicted_after, evicted_again
+from Rattle.hpack.specs.Lemmas.Writing use header_read, update_read
+from Rattle.hpack.specs.Rfc7541 use Context, Header, evicted, integer_code, resized
+from RattleOwnership.References use RefValue
+
+abbrev Lists : Type 0
+Lists = List (RefValue (List ℕ) × RefValue (List ℕ))
+
+-- After the fields `done`, a decoder with the table of `start` has read `out` and has the table `now_`.
+abbrev pub Sent : (start : Encoding) (now_ : Context) (out : List ℕ) (all left : Lists) → Type 0
+Sent start now_ out all left =
+    (done : Lists) × (done ++ left ≡ all)
+    × ((limit : ℕ) (context : Context) → Follows start context → start.context.max ≤ limit → AllShort (plain done)
+        → (rest : List ℕ) → rest_of limit context (out ++ rest) [] ≡ rest_of limit now_ rest (plain done))
+
+pub plain-append : (a b : Lists) → plain (a ++ b) ≡ plain a ++ plain b
+plain-append [] b = refl
+plain-append (x ∷ rest) b = ap (λ l. (x.0.now, x.1.now) ∷ l) (plain-append rest b)
+
+pub short-append : (a b : List Header) → AllShort (a ++ b) → AllShort a × AllShort b
+short-append [] b all = (tt, all)
+short-append (x ∷ rest) b all = let more = short-append rest b all.2 in ((all.0, all.1, more.0), more.1)
+
+pub sent_header : (start : Encoding) (before after : Context) (out octets : List ℕ) (all left : Lists)
+    (header : RefValue (List ℕ) × RefValue (List ℕ))
+    → Sent start before out all (header ∷ left)
+    → ((length header.0.now ≤ max_integer) → (length header.1.now ≤ max_integer)
+        → Writes octets before (header.0.now, header.1.now) after)
+    → Sent start after (out ++ octets) all left
+sent_header start before after out octets all left header it writes =
+    (it.0 ++ [ header ], append_assoc it.0 [ header ] left ∙ it.1,
+      λ limit context follows fits short rest.
+        let parts = short-append (plain it.0) (plain [ header ])
+          (subst AllShort (plain-append it.0 [ header ]) short) in
+        ap (λ o. rest_of limit context o []) (append_assoc out octets rest)
+        ∙ it.2 limit context follows fits parts.0 (octets ++ rest)
+        ∙ header_read limit before after octets rest (plain it.0) (header.0.now, header.1.now)
+            (writes parts.1.0 parts.1.1)
+        ∙ ap (rest_of limit after rest) (sym (plain-append it.0 [ header ])))
+
+pub sent_all : (start : Encoding) (now_ : Context) (out : List ℕ) (all : Lists) → Sent start now_ out all []
+    → (limit : ℕ) (context : Context) → Follows start context → start.context.max ≤ limit → AllShort (plain all)
+    → rest_of limit context out [] ≡ Some (plain all, now_)
+sent_all start now_ out all it limit context follows fits short =
+    let same : it.0 ≡ all = sym (append-nil it.0) ∙ it.1 in
+    ap (λ o. rest_of limit context o []) (sym (append-nil out))
+    ∙ it.2 limit context follows fits (subst (λ l. AllShort (plain l)) (sym same) short) []
+    ∙ block_nil 0 limit now_ (plain it.0) ∙ ap (λ l. Some (plain l, now_)) same
+
+-- ---- The size updates at the start of a block
+
+pub nothing_pending : (start : Encoding) (all : Lists) → start.pending ≡ None → Sent start start.context [] all all
+nothing_pending start all none =
+    ([], refl, λ limit context follows fits short rest.
+      let same : context ≡ start.context =
+        subst (λ p. elim p [ None ↦ context ≡ start.context | Some smallest ↦ evicted smallest context.table ≡ start.context.table ])
+          none follows in
+      ap (λ c. rest_of limit c rest []) same)
+
+smallest_of : (start : Encoding) (context : Context) (size : ℕ) → start.pending ≡ Some size → Follows start context
+    → evicted size context.table ≡ start.context.table
+smallest_of start context size is follows =
+    subst (λ p. elim p [ None ↦ context ≡ start.context | Some smallest ↦ evicted smallest context.table ≡ start.context.table ])
+      is follows
+
+pub one_update : (start : Encoding) (size : ℕ) (all : Lists) → start.pending ≡ Some size → size ≡ start.context.max
+    → size ≤ max_integer → Sent start start.context (integer_code 5 32 start.context.max) all all
+one_update start size all is same small =
+    let max = start.context.max in
+    ([], refl, λ limit context follows fits short rest.
+      let table_is : evicted max context.table ≡ start.context.table =
+        ap (λ n. evicted n context.table) (sym same) ∙ smallest_of start context size is follows in
+      update_read limit max context rest (omega (same, small)) fits
+      ∙ rw table_is refl)
+
+pub two_updates : (start : Encoding) (size : ℕ) (all : Lists) → start.pending ≡ Some size → size < start.context.max
+    → start.context.max ≤ max_integer
+    → Sent start start.context (integer_code 5 32 size ++ integer_code 5 32 start.context.max) all all
+two_updates start size all is less small =
+    let max = start.context.max in
+    ([], refl, λ limit context follows fits short rest.
+      let its = smallest_of start context size is follows in
+      let table_is : evicted max (evicted size context.table) ≡ start.context.table =
+        evicted_again max size context.table (omega less) ∙ its in
+      ap (λ o. rest_of limit context o []) (append_assoc (integer_code 5 32 size) (integer_code 5 32 max) rest)
+      ∙ update_read limit size context (integer_code 5 32 max ++ rest) (omega (less, small)) (omega (less, fits))
+      ∙ update_read limit max (resized size context) rest small fits
+      ∙ rw table_is refl)
+
+-- ---- Another maximum size
+
+pub follows_first : (start : Encoding) (context : Context) (max : ℕ) → start.pending ≡ None → Follows start context
+    → evicted max context.table ≡ evicted max start.context.table
+follows_first start context max none follows =
+    let same : context ≡ start.context =
+      subst (λ p. elim p [ None ↦ context ≡ start.context | Some smallest ↦ evicted smallest context.table ≡ start.context.table ])
+        none follows in
+    ap (λ c. evicted max c.table) same
+
+pub follows_smaller : (start : Encoding) (context : Context) (size max : ℕ) → start.pending ≡ Some size → max ≤ size
+    → Follows start context → evicted max context.table ≡ evicted max start.context.table
+follows_smaller start context size max is le follows =
+    sym (evicted_after max size context.table le) ∙ ap (evicted max) (smallest_of start context size is follows)
+
+pub follows_larger : (start : Encoding) (context : Context) (size max : ℕ) → start.pending ≡ Some size → size ≤ max
+    → Follows start context → evicted size context.table ≡ evicted max start.context.table
+follows_larger start context size max is le follows =
+    sym (evicted_again max size context.table le) ∙ ap (evicted max) (smallest_of start context size is follows)

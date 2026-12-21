@@ -1,0 +1,426 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Representations and blocks, one step at a time
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.hpack.specs.Internal use fields, rest_of
+from Rattle.hpack.specs.Rfc7541 use
+    Context, Header, Step, block, continued, entry, huffman, indexed, inserted, integer, is_nil, literal, name, representation, resized,
+    size_update, string
+
+yes_or : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+yes_or true = inl refl
+yes_or false = inr refl
+
+-- ---- What is left gets shorter.
+
+continued-shorter : (left : ℕ) (octets : List ℕ) (it : ℕ × List ℕ) → continued left octets ≡ Some it
+    → length it.1 < length octets
+unfolding continued
+continued-shorter zero octets it is = absurd (cc only is)
+continued-shorter (suc left) [] it is = absurd (cc only is)
+continued-shorter (suc left) (x ∷ rest) it is =
+    go (ltb x 128) refl (continued left rest) refl (continued-shorter left rest)
+  where
+    go : (b : Bool) → ltb x 128 ≡ b → (more : Option (ℕ × List ℕ)) → continued left rest ≡ more
+        → ((o : ℕ × List ℕ) → continued left rest ≡ Some o → length o.1 < length rest) → length it.1 < suc (length rest)
+    go true b more m ih =
+      let same : Some (x, rest) ≡ Some it = sym (rw b refl) ∙ is in
+      let rest_is : rest ≡ it.1 = grind only same in
+      omega (ap (λ l. length l) rest_is)
+    go false b None m ih =
+      let wrong : None ≡ Some it = sym (rw (b, m) refl) ∙ is in absurd (cc only wrong)
+    go false b (Some o) m ih =
+      let same : Some (x % 128 + 128 * o.0, o.1) ≡ Some it = sym (rw (b, m) refl) ∙ is in
+      let rest_is : o.1 ≡ it.1 = grind only same in
+      omega (ih o m, ap (λ l. length l) rest_is)
+
+pub integer-shorter : (bits : ℕ) (octets : List ℕ) (it : ℕ × List ℕ) → integer bits octets ≡ Some it
+    → length it.1 < length octets
+unfolding integer
+integer-shorter bits [] it is = absurd (cc only is)
+integer-shorter bits (x ∷ rest) it is = go (ltb (x % 2 ^ bits) (2 ^ bits - 1)) refl (continued 4 rest) refl
+  where
+    go : (b : Bool) → ltb (x % 2 ^ bits) (2 ^ bits - 1) ≡ b → (more : Option (ℕ × List ℕ)) → continued 4 rest ≡ more
+        → length it.1 < suc (length rest)
+    go true b more m =
+      let same : Some (x % 2 ^ bits, rest) ≡ Some it = sym (rw b refl) ∙ is in
+      let rest_is : rest ≡ it.1 = grind only same in
+      omega (ap (λ l. length l) rest_is)
+    go false b None m =
+      let wrong : None ≡ Some it = sym (rw (b, m) refl) ∙ is in absurd (cc only wrong)
+    go false b (Some o) m =
+      let same : Some (2 ^ bits - 1 + o.0, o.1) ≡ Some it = sym (rw (b, m) refl) ∙ is in
+      let rest_is : o.1 ≡ it.1 = grind only same in
+      omega (continued-shorter 4 rest o m, ap (λ l. length l) rest_is)
+
+-- ---- Strings, by what the integer and the content give
+
+pub string_plain : (octets : List ℕ) (first len : ℕ) (after : List ℕ) → get_elem? octets 0 ≡ Some first → first < 128
+    → integer 7 octets ≡ Some (len, after) → len ≤ length after → string octets ≡ Some (take len after, drop len after)
+unfolding string
+string_plain [] first len after wrong _ _ _ = absurd (cc only wrong)
+string_plain (x ∷ rest) first len after is small int fits =
+    let same : x ≡ first = cc only is in
+    rw (int, (native.Bool.leb-eq-true_iff len (length after)).1 fits, same, (native.Bool.leb-eq-false_iff 128 first).1 small) refl
+
+pub string_huffman : (octets : List ℕ) (first len : ℕ) (after text : List ℕ) → get_elem? octets 0 ≡ Some first → 128 ≤ first
+    → integer 7 octets ≡ Some (len, after) → len ≤ length after → huffman (take len after) ≡ Some text
+    → string octets ≡ Some (text, drop len after)
+unfolding string
+string_huffman [] first len after text wrong _ _ _ _ = absurd (cc only wrong)
+string_huffman (x ∷ rest) first len after text is large int fits its =
+    let same : x ≡ first = cc only is in
+    rw (int, (native.Bool.leb-eq-true_iff len (length after)).1 fits, same, (native.Bool.leb-eq-true_iff 128 first).1 large, its) refl
+
+pub string_bad_huffman : (octets : List ℕ) (first len : ℕ) (after : List ℕ) → get_elem? octets 0 ≡ Some first → 128 ≤ first
+    → integer 7 octets ≡ Some (len, after) → len ≤ length after → huffman (take len after) ≡ None → string octets ≡ None
+unfolding string
+string_bad_huffman [] first len after wrong _ _ _ _ = absurd (cc only wrong)
+string_bad_huffman (x ∷ rest) first len after is large int fits its =
+    let same : x ≡ first = cc only is in
+    rw (int, (native.Bool.leb-eq-true_iff len (length after)).1 fits, same, (native.Bool.leb-eq-true_iff 128 first).1 large, its) refl
+
+pub string_no_length : (octets : List ℕ) → integer 7 octets ≡ None → string octets ≡ None
+unfolding string
+string_no_length [] _ = refl
+string_no_length (x ∷ rest) int = rw int refl
+
+pub string_short : (octets : List ℕ) (len : ℕ) (after : List ℕ) → integer 7 octets ≡ Some (len, after) → length after < len
+    → string octets ≡ None
+unfolding string
+string_short [] len after _ _ = refl
+string_short (x ∷ rest) len after int short = rw (int, (native.Bool.leb-eq-false_iff len (length after)).1 short) refl
+
+pub string-shorter : (octets : List ℕ) (it : List ℕ × List ℕ) → string octets ≡ Some it → length it.1 < length octets
+unfolding string
+string-shorter [] it is = absurd (cc only is)
+string-shorter (x ∷ rest) it is = go (integer 7 (x ∷ rest)) refl
+  where
+    with_text : (len : ℕ) (after : List ℕ) → integer 7 (x ∷ rest) ≡ Some (len, after) → leb len (length after) ≡ true
+        → (text : Option (List ℕ)) → cond (leb 128 x) (huffman (take len after)) (Some (take len after)) ≡ text
+        → length it.1 < suc (length rest)
+    with_text len after int fits None none =
+      let wrong : None ≡ Some it = sym (rw (int, fits, none) refl) ∙ is in absurd (cc only wrong)
+    with_text len after int fits (Some text) its =
+      let same : Some (text, drop len after) ≡ Some it = sym (rw (int, fits, its) refl) ∙ is in
+      let rest_is : drop len after ≡ it.1 = grind only same in
+      let shorter : length after < suc (length rest) = integer-shorter 7 (x ∷ rest) (len, after) int in
+      omega (shorter, native.List.length-drop len after, ap (λ l. length l) rest_is)
+    go : (int : Option (ℕ × List ℕ)) → integer 7 (x ∷ rest) ≡ int → length it.1 < suc (length rest)
+    go None int = let wrong : None ≡ Some it = sym (rw int refl) ∙ is in absurd (cc only wrong)
+    go (Some o) int = elim (yes_or (leb o.0 (length o.1))) [
+        inl fits ↦ with_text o.0 o.1 int fits (cond (leb 128 x) (huffman (take o.0 o.1)) (Some (take o.0 o.1))) refl
+      | inr no_room ↦ let wrong : None ≡ Some it = sym (rw (int, no_room) refl) ∙ is in absurd (cc only wrong)
+      ]
+
+-- ---- The name and the value of a literal header field
+
+pub name_none : (bits : ℕ) (context : Context) (octets : List ℕ) → integer bits octets ≡ None → name bits context octets ≡ None
+unfolding name
+name_none bits context octets int = rw int refl
+
+pub name_known : (bits : ℕ) (context : Context) (octets : List ℕ) (index : ℕ) (after : List ℕ) (header : Header)
+    → integer bits octets ≡ Some (index, after) → index ≢ 0 → entry context.table index ≡ Some header
+    → name bits context octets ≡ Some (header.0, after)
+unfolding name
+name_known bits context octets index after header int not_zero is =
+    rw (int, (native.Bool.eqb-eq-false_iff index 0).1 not_zero, is) refl
+
+pub name_unknown : (bits : ℕ) (context : Context) (octets : List ℕ) (index : ℕ) (after : List ℕ)
+    → integer bits octets ≡ Some (index, after) → index ≢ 0 → entry context.table index ≡ None
+    → name bits context octets ≡ None
+unfolding name
+name_unknown bits context octets index after int not_zero is =
+    rw (int, (native.Bool.eqb-eq-false_iff index 0).1 not_zero, is) refl
+
+pub name_string : (bits : ℕ) (context : Context) (octets : List ℕ) (index : ℕ) (after : List ℕ)
+    → integer bits octets ≡ Some (index, after) → index ≡ 0 → name bits context octets ≡ string after
+unfolding name
+name_string bits context octets index after int zero_ =
+    rw (int, (native.Bool.eqb-eq-true_iff index 0).1 zero_) refl
+
+pub fields_no_name : (bits : ℕ) (context : Context) (octets : List ℕ) → name bits context octets ≡ None
+    → fields bits context octets ≡ None
+fields_no_name bits context octets none = rw none refl
+
+pub fields_no_value : (bits : ℕ) (context : Context) (octets text after : List ℕ)
+    → name bits context octets ≡ Some (text, after) → string after ≡ None → fields bits context octets ≡ None
+fields_no_value bits context octets text after named none = rw (named, none) refl
+
+pub fields_are : (bits : ℕ) (context : Context) (octets text after value left : List ℕ)
+    → name bits context octets ≡ Some (text, after) → string after ≡ Some (value, left)
+    → fields bits context octets ≡ Some ((text, value), left)
+fields_are bits context octets text after value left named valued = rw (named, valued) refl
+
+name-shorter : (bits : ℕ) (context : Context) (octets : List ℕ) (it : List ℕ × List ℕ) → name bits context octets ≡ Some it
+    → length it.1 < length octets
+name-shorter bits context octets it is = go (integer bits octets) refl
+  where
+    known_name : (index : ℕ) (after : List ℕ) → integer bits octets ≡ Some (index, after) → index ≢ 0
+        → (header : Option Header) → entry context.table index ≡ header → length it.1 < length octets
+    known_name index after int not_zero None none =
+      absurd (cc only (name_unknown bits context octets index after int not_zero none, is))
+    known_name index after int not_zero (Some header) its =
+      let same : Some (header.0, after) ≡ Some it = sym (name_known bits context octets index after header int not_zero its) ∙ is in
+      let rest_is : after ≡ it.1 = grind only same in
+      let shorter : length after < length octets = integer-shorter bits octets (index, after) int in
+      omega (shorter, ap (λ l. length l) rest_is)
+    go : (int : Option (ℕ × List ℕ)) → integer bits octets ≡ int → length it.1 < length octets
+    go None int = absurd (cc only (name_none bits context octets int, is))
+    go (Some o) int =
+      let shorter : length o.1 < length octets = integer-shorter bits octets o int in
+      let cases : (o.0 ≡ 0) ⊎ (o.0 ≢ 0) = omega in
+      elim cases [
+        inl zero_ ↦
+          omega (shorter, string-shorter o.1 it (sym (name_string bits context octets o.0 o.1 int zero_) ∙ is))
+      | inr not_zero ↦ known_name o.0 o.1 int not_zero (entry context.table o.0) refl
+      ]
+
+pub fields-shorter : (bits : ℕ) (context : Context) (octets : List ℕ) (it : Header × List ℕ)
+    → fields bits context octets ≡ Some it → length it.1 < length octets
+fields-shorter bits context octets it is = go (name bits context octets) refl
+  where
+    with_value : (text after : List ℕ) → name bits context octets ≡ Some (text, after)
+        → (valued : Option (List ℕ × List ℕ)) → string after ≡ valued → length it.1 < length octets
+    with_value text after named None none = absurd (cc only (fields_no_value bits context octets text after named none, is))
+    with_value text after named (Some o) valued =
+      let same : Some ((text, o.0), o.1) ≡ Some it =
+        sym (fields_are bits context octets text after o.0 o.1 named valued) ∙ is in
+      let rest_is : o.1 ≡ it.1 = grind only same in
+      let first : length after < length octets = name-shorter bits context octets (text, after) named in
+      omega (first, string-shorter after o valued, ap (λ l. length l) rest_is)
+    go : (named : Option (List ℕ × List ℕ)) → name bits context octets ≡ named → length it.1 < length octets
+    go None none = absurd (cc only (fields_no_name bits context octets none, is))
+    go (Some o) named = with_value o.0 o.1 named (string o.1) refl
+
+-- ---- One representation
+
+abbrev pub after_fields : (adds : Bool) → Context → Option (Header × List ℕ) → Option Step
+after_fields adds context more = elim more [
+    None ↦ None
+  | Some it ↦ Some ([ it.0 ], cond adds (inserted it.0 context) context, it.1)
+  ]
+
+literal_is : (bits : ℕ) (adds : Bool) (context : Context) (octets : List ℕ)
+    → literal bits adds context octets ≡ after_fields adds context (fields bits context octets)
+unfolding literal
+literal_is bits adds context octets = go (name bits context octets) refl
+  where
+    go : (named : Option (List ℕ × List ℕ)) → name bits context octets ≡ named
+        → literal bits adds context octets ≡ after_fields adds context (fields bits context octets)
+    go None none = rw none refl
+    go (Some o) named = value_of o named (string o.1) refl
+      where
+        value_of : (o : List ℕ × List ℕ) → name bits context octets ≡ Some o → (valued : Option (List ℕ × List ℕ))
+            → string o.1 ≡ valued → literal bits adds context octets ≡ after_fields adds context (fields bits context octets)
+        value_of o named None none = rw (named, none) refl
+        value_of o named (Some v) valued = rw (named, valued) refl
+
+pub is_indexed : (limit : ℕ) (at_start : Bool) (context : Context) (octets : List ℕ) (first : ℕ)
+    → get_elem? octets 0 ≡ Some first → 128 ≤ first → representation limit at_start context octets ≡ indexed context octets
+unfolding representation
+is_indexed limit at_start context [] first wrong _ = absurd (cc only wrong)
+is_indexed limit at_start context (x ∷ rest) first is large =
+    let same : first ≡ x = cc only is in
+    rw ((native.Bool.leb-eq-true_iff 128 x).1 (subst (λ n. 128 ≤ n) same large)) refl
+
+pub is_added : (limit : ℕ) (at_start : Bool) (context : Context) (octets : List ℕ) (first : ℕ)
+    → get_elem? octets 0 ≡ Some first → first < 128 → 64 ≤ first
+    → representation limit at_start context octets ≡ after_fields true context (fields 6 context octets)
+unfolding representation
+is_added limit at_start context [] first wrong _ _ = absurd (cc only wrong)
+is_added limit at_start context (x ∷ rest) first is small large =
+    let same : first ≡ x = cc only is in
+    rw ((native.Bool.leb-eq-false_iff 128 x).1 (subst (λ n. n < 128) same small),
+        (native.Bool.leb-eq-true_iff 64 x).1 (subst (λ n. 64 ≤ n) same large))
+      (literal_is 6 true context (x ∷ rest))
+
+pub is_update : (limit : ℕ) (at_start : Bool) (context : Context) (octets : List ℕ) (first : ℕ)
+    → get_elem? octets 0 ≡ Some first → first < 64 → 32 ≤ first
+    → representation limit at_start context octets ≡ cond at_start (size_update limit context octets) None
+unfolding representation
+is_update limit at_start context [] first wrong _ _ = absurd (cc only wrong)
+is_update limit at_start context (x ∷ rest) first is small large =
+    let same : first ≡ x = cc only is in
+    let below : x < 64 = subst (λ n. n < 64) same small in
+    rw ((native.Bool.leb-eq-false_iff 128 x).1 (omega below), (native.Bool.leb-eq-false_iff 64 x).1 below,
+        (native.Bool.leb-eq-true_iff 32 x).1 (subst (λ n. 32 ≤ n) same large)) refl
+
+pub is_literal : (limit : ℕ) (at_start : Bool) (context : Context) (octets : List ℕ) (first : ℕ)
+    → get_elem? octets 0 ≡ Some first → first < 32
+    → representation limit at_start context octets ≡ after_fields false context (fields 4 context octets)
+unfolding representation
+is_literal limit at_start context [] first wrong _ = absurd (cc only wrong)
+is_literal limit at_start context (x ∷ rest) first is small =
+    let same : first ≡ x = cc only is in
+    let below : x < 32 = subst (λ n. n < 32) same small in
+    rw ((native.Bool.leb-eq-false_iff 128 x).1 (omega below), (native.Bool.leb-eq-false_iff 64 x).1 (omega below),
+        (native.Bool.leb-eq-false_iff 32 x).1 below)
+      (literal_is 4 false context (x ∷ rest))
+
+pub indexed_is : (context : Context) (octets : List ℕ) (index : ℕ) (after : List ℕ) (header : Header)
+    → integer 7 octets ≡ Some (index, after) → entry context.table index ≡ Some header
+    → indexed context octets ≡ Some ([ header ], context, after)
+unfolding indexed
+indexed_is context octets index after header int is = rw (int, is) refl
+
+pub indexed_bad : (context : Context) (octets : List ℕ) (index : ℕ) (after : List ℕ)
+    → integer 7 octets ≡ Some (index, after) → entry context.table index ≡ None → indexed context octets ≡ None
+unfolding indexed
+indexed_bad context octets index after int is = rw (int, is) refl
+
+pub indexed_none : (context : Context) (octets : List ℕ) → integer 7 octets ≡ None → indexed context octets ≡ None
+unfolding indexed
+indexed_none context octets int = rw int refl
+
+pub update_is : (limit : ℕ) (context : Context) (octets : List ℕ) (max : ℕ) (after : List ℕ)
+    → integer 5 octets ≡ Some (max, after) → max ≤ limit
+    → size_update limit context octets ≡ Some ([], resized max context, after)
+unfolding size_update
+update_is limit context octets max after int fits = rw (int, (native.Bool.leb-eq-true_iff max limit).1 fits) refl
+
+pub update_bad : (limit : ℕ) (context : Context) (octets : List ℕ) (max : ℕ) (after : List ℕ)
+    → integer 5 octets ≡ Some (max, after) → limit < max → size_update limit context octets ≡ None
+unfolding size_update
+update_bad limit context octets max after int large = rw (int, (native.Bool.leb-eq-false_iff max limit).1 large) refl
+
+pub update_none : (limit : ℕ) (context : Context) (octets : List ℕ) → integer 5 octets ≡ None
+    → size_update limit context octets ≡ None
+unfolding size_update
+update_none limit context octets int = rw int refl
+
+indexed-shorter : (context : Context) (octets : List ℕ) (it : Step) → indexed context octets ≡ Some it
+    → length it.2 < length octets
+indexed-shorter context octets it is = go (integer 7 octets) refl
+  where
+    with_entry : (o : ℕ × List ℕ) → integer 7 octets ≡ Some o → (header : Option Header) → entry context.table o.0 ≡ header
+        → length it.2 < length octets
+    with_entry o int None none = absurd (cc only (indexed_bad context octets o.0 o.1 int none, is))
+    with_entry o int (Some header) its =
+      let same : Some ([ header ], context, o.1) ≡ Some it = sym (indexed_is context octets o.0 o.1 header int its) ∙ is in
+      let rest_is : o.1 ≡ it.2 = grind only same in
+      omega (integer-shorter 7 octets o int, ap (λ l. length l) rest_is)
+    go : (int : Option (ℕ × List ℕ)) → integer 7 octets ≡ int → length it.2 < length octets
+    go None none = absurd (cc only (indexed_none context octets none, is))
+    go (Some o) int = with_entry o int (entry context.table o.0) refl
+
+update-shorter : (limit : ℕ) (context : Context) (octets : List ℕ) (it : Step) → size_update limit context octets ≡ Some it
+    → length it.2 < length octets
+update-shorter limit context octets it is = go (integer 5 octets) refl
+  where
+    go : (int : Option (ℕ × List ℕ)) → integer 5 octets ≡ int → length it.2 < length octets
+    go None none = absurd (cc only (update_none limit context octets none, is))
+    go (Some o) int =
+      let cases : (o.0 ≤ limit) ⊎ (limit < o.0) = omega in
+      elim cases [
+        inl fits ↦
+          let same : Some ([], resized o.0 context, o.1) ≡ Some it =
+            sym (update_is limit context octets o.0 o.1 int fits) ∙ is in
+          let rest_is : o.1 ≡ it.2 = grind only same in
+          omega (integer-shorter 5 octets o int, ap (λ l. length l) rest_is)
+      | inr large ↦ absurd (cc only (update_bad limit context octets o.0 o.1 int large, is))
+      ]
+
+after-shorter : (bits : ℕ) (adds : Bool) (context : Context) (octets : List ℕ) (it : Step)
+    → after_fields adds context (fields bits context octets) ≡ Some it → length it.2 < length octets
+after-shorter bits adds context octets it is = go (fields bits context octets) refl
+  where
+    go : (more : Option (Header × List ℕ)) → fields bits context octets ≡ more → length it.2 < length octets
+    go None none =
+      let wrong : None ≡ Some it = sym (ap (after_fields adds context) none) ∙ is in absurd (cc only wrong)
+    go (Some o) its =
+      let same : Some ([ o.0 ], cond adds (inserted o.0 context) context, o.1) ≡ Some it =
+        sym (ap (after_fields adds context) its) ∙ is in
+      let rest_is : o.1 ≡ it.2 = grind only same in
+      omega (fields-shorter bits context octets o its, ap (λ l. length l) rest_is)
+
+nothing : (limit : ℕ) (at_start : Bool) (context : Context) → representation limit at_start context [] ≡ None
+unfolding representation
+nothing limit at_start context = refl
+
+-- Each representation takes an octet at least.
+pub representation-shorter : (limit : ℕ) (at_start : Bool) (context : Context) (octets : List ℕ) (it : Step)
+    → representation limit at_start context octets ≡ Some it → length it.2 < length octets
+representation-shorter limit at_start context [] it is = absurd (cc only (nothing limit at_start context, is))
+representation-shorter limit at_start context (x ∷ rest) it is =
+    let cases : (128 ≤ x) ⊎ ((x < 128) × (64 ≤ x)) ⊎ ((x < 64) × (32 ≤ x)) ⊎ (x < 32) = omega in
+    elim cases [
+      inl large ↦
+        indexed-shorter context (x ∷ rest) it (sym (is_indexed limit at_start context (x ∷ rest) x refl large) ∙ is)
+    | inr more ↦ elim more [
+        inl adds ↦
+          after-shorter 6 true context (x ∷ rest) it (sym (is_added limit at_start context (x ∷ rest) x refl adds.0 adds.1) ∙ is)
+      | inr others ↦ elim others [
+          inl update ↦ go at_start (sym (is_update limit at_start context (x ∷ rest) x refl update.0 update.1) ∙ is)
+        | inr small ↦
+            after-shorter 4 false context (x ∷ rest) it (sym (is_literal limit at_start context (x ∷ rest) x refl small) ∙ is)
+        ]
+      ]
+    ]
+  where
+    go : (b : Bool) → cond b (size_update limit context (x ∷ rest)) None ≡ Some it → length it.2 < suc (length rest)
+    go true e = update-shorter limit context (x ∷ rest) it e
+    go false e = absurd (cc only e)
+
+-- ---- A block
+
+abbrev pub then_block : (most limit : ℕ) (headers : List Header) → Option Step → Option (List Header × Context)
+then_block most limit headers more = elim more [ None ↦ None | Some it ↦ block most limit it.1 it.2 (headers ++ it.0) ]
+
+pub block_nil : (most limit : ℕ) (context : Context) (headers : List Header)
+    → block most limit context [] headers ≡ Some (headers, context)
+unfolding block
+block_nil zero limit context headers = refl
+block_nil (suc most) limit context headers = refl
+
+pub block_cons : (most limit : ℕ) (context : Context) (first : ℕ) (rest : List ℕ) (headers : List Header)
+    → block (suc most) limit context (first ∷ rest) headers
+      ≡ then_block most limit headers (representation limit (is_nil headers) context (first ∷ rest))
+unfolding block
+block_cons most limit context first rest headers = refl
+
+pub enough_blocks : (m n limit : ℕ) (context : Context) (octets : List ℕ) (headers : List Header)
+    → length octets ≤ m → length octets ≤ n → block m limit context octets headers ≡ block n limit context octets headers
+enough_blocks m n limit context [] headers _ _ =
+    block_nil m limit context headers ∙ sym (block_nil n limit context headers)
+enough_blocks zero n limit context (x ∷ rest) headers wrong _ = absurd (omega wrong)
+enough_blocks (suc m) zero limit context (x ∷ rest) headers _ wrong = absurd (omega wrong)
+enough_blocks (suc m) (suc n) limit context (x ∷ rest) headers hm hn =
+    block_cons m limit context x rest headers
+    ∙ go (representation limit (is_nil headers) context (x ∷ rest)) refl (enough_blocks m n)
+    ∙ sym (block_cons n limit context x rest headers)
+  where
+    go : (more : Option Step) → representation limit (is_nil headers) context (x ∷ rest) ≡ more
+        → ((l : ℕ) (c : Context) (o : List ℕ) (h : List Header) → length o ≤ m → length o ≤ n → block m l c o h ≡ block n l c o h)
+        → then_block m limit headers more ≡ then_block n limit headers more
+    go None _ _ = refl
+    go (Some it) e ih =
+      let shorter : length it.2 < suc (length rest) = representation-shorter limit (is_nil headers) context (x ∷ rest) it e in
+      ih limit it.1 it.2 (headers ++ it.0) (omega (shorter, hm)) (omega (shorter, hn))
+
+pub block_step : (limit : ℕ) (context : Context) (octets : List ℕ) (headers : List Header) (it : Step)
+    → representation limit (is_nil headers) context octets ≡ Some it
+    → rest_of limit context octets headers ≡ rest_of limit it.1 it.2 (headers ++ it.0)
+block_step limit context [] headers it is = absurd (cc only (nothing limit (is_nil headers) context, is))
+block_step limit context (x ∷ rest) headers it is =
+    let shorter : length it.2 < suc (length rest) = representation-shorter limit (is_nil headers) context (x ∷ rest) it is in
+    block_cons (length rest) limit context x rest headers ∙ ap (then_block (length rest) limit headers) is
+    ∙ enough_blocks (length rest) (length it.2) limit it.1 it.2 (headers ++ it.0) (omega shorter) omega
+
+pub block_fails : (limit : ℕ) (context : Context) (octets : List ℕ) (headers : List Header) (first : ℕ)
+    → get_elem? octets 0 ≡ Some first → representation limit (is_nil headers) context octets ≡ None
+    → rest_of limit context octets headers ≡ None
+block_fails limit context [] headers first wrong _ = absurd (cc only wrong)
+block_fails limit context (x ∷ rest) headers first _ none =
+    block_cons (length rest) limit context x rest headers ∙ ap (then_block (length rest) limit headers) none

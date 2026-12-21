@@ -1,0 +1,340 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The decoder.
+
+use crate::DEFAULT_TABLE_SIZE;
+use crate::huffman::{self, HuffmanDecoderError};
+use crate::integer::decode_integer;
+use crate::table::Table;
+use std::fmt;
+use std::marker::Model;
+
+/// Why octets aren't an integer
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IntegerDecodingError {
+    /// It has more than five octets.
+    TooManyOctets,
+    /// The Rust crate has this one, and neither gives it.
+    ValueTooLarge,
+    /// The octets end inside of it.
+    NotEnoughOctets,
+    /// The Rust crate has this one, and neither gives it.
+    InvalidPrefix,
+}
+
+impl fmt::Display for IntegerDecodingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IntegerDecodingError::TooManyOctets => write!(f, "Too many octets in the integer encoding"),
+            IntegerDecodingError::ValueTooLarge => write!(f, "Integer value too large"),
+            IntegerDecodingError::NotEnoughOctets => write!(f, "Not enough octets in the buffer"),
+            IntegerDecodingError::InvalidPrefix => write!(f, "Invalid prefix"),
+        }
+    }
+}
+
+impl std::error::Error for IntegerDecodingError {}
+
+/// Why octets aren't a string
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StringDecodingError {
+    /// The octets end inside of it.
+    NotEnoughOctets,
+    HuffmanDecoderError(HuffmanDecoderError),
+}
+
+impl fmt::Display for StringDecodingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StringDecodingError::NotEnoughOctets => write!(f, "Not enough octets in the buffer"),
+            StringDecodingError::HuffmanDecoderError(e) => write!(f, "Huffman decoder error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for StringDecodingError {}
+
+/// Why a header block can't be decoded. The Rust crate has all of these but the last two.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DecoderError {
+    /// No header field has this index.
+    HeaderIndexOutOfBounds,
+    IntegerDecodingError(IntegerDecodingError),
+    StringDecodingError(StringDecodingError),
+    /// The new size of the dynamic table is above the limit.
+    InvalidMaxDynamicSize,
+    /// The Rust crate has this one for a block that ends with a size update. Here such a block is valid if it has
+    /// nothing else, and otherwise the error is `SizeUpdateNotAtStart`.
+    SizeUpdateAtEnd,
+    /// A size update comes after a header field.
+    SizeUpdateNotAtStart,
+    /// The block is valid, but its header list is larger than the limit. The decoder is ready for the next block.
+    HeaderListTooLarge,
+}
+
+impl fmt::Display for DecoderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DecoderError::HeaderIndexOutOfBounds => write!(f, "Header index out of bounds"),
+            DecoderError::IntegerDecodingError(e) => write!(f, "Integer decoding error: {}", e),
+            DecoderError::StringDecodingError(e) => write!(f, "String decoding error: {}", e),
+            DecoderError::InvalidMaxDynamicSize => write!(f, "Dynamic table size exceeds the maximum size"),
+            DecoderError::SizeUpdateAtEnd => {
+                write!(f, "Dynamic table size update at the end of a header block")
+            }
+            DecoderError::SizeUpdateNotAtStart => {
+                write!(f, "Dynamic table size update after a header field")
+            }
+            DecoderError::HeaderListTooLarge => write!(f, "Header list exceeds the maximum size"),
+        }
+    }
+}
+
+impl std::error::Error for DecoderError {}
+
+/// The most that the header list of one block may have, unless `set_max_header_list_size` says otherwise. It is what the
+/// crate `h2` starts with.
+const DEFAULT_MAX_HEADER_LIST_SIZE: usize = 16 * 1024 * 1024;
+
+/// Decodes the header blocks of one connection, in their order.
+///
+/// A contract sees the dynamic table with its maximum size, the limit for that size, and the limit for a header list.
+#[derive(Drop)]
+pub struct Decoder {
+    table: Table,
+    limit: usize,
+    max_list: usize,
+
+    ghost within: { table.max ≤ limit },
+}
+
+impl Model for Decoder {
+    ghost Value = { specs.Decoding };
+    ghost Decoder = { λ table limit max_list. record { context = table; limit = limit; max_list = max_list } };
+}
+
+impl Decoder {
+    /// A decoder with an empty dynamic table. Its maximum size is 4096, and so is the limit for that, as at the start of
+    /// an HTTP/2 connection.
+    pub fn new() -> Decoder
+        ensures {
+            result ≡ record { context = record { max = 4096; table = [] }; limit = 4096; max_list = 16777216 }
+        }
+    {
+        Decoder {
+            table: Table::new(DEFAULT_TABLE_SIZE),
+            limit: DEFAULT_TABLE_SIZE,
+            max_list: DEFAULT_MAX_HEADER_LIST_SIZE,
+        }
+    }
+
+    /// Sets the maximum size of the dynamic table, as a size update of the other side does. It doesn't go above the
+    /// limit.
+    pub fn set_max_table_size(&mut self, new_max_size: usize)
+        ensures {
+            self.new ≡ record self.old { context = specs.resized (min new_max_size self.old.limit) self.old.context }
+        }
+    {
+        let limit = self.limit;
+        self.table.set_max(if new_max_size < limit { new_max_size } else { limit });
+    }
+
+    /// Sets the limit for the maximum size of the dynamic table: the last value of `SETTINGS_HEADER_TABLE_SIZE` that
+    /// the other side has acknowledged. If the maximum size is above it, it is lowered too.
+    pub fn set_max_allowed_table_size(&mut self, max_allowed_size: usize)
+        ensures {
+            self.new ≡ record {
+                context = specs.resized (min self.old.context.max max_allowed_size) self.old.context;
+                limit = max_allowed_size;
+                max_list = self.old.max_list;
+            }
+        }
+    {
+        self.table.laws();
+        if self.table.max() > max_allowed_size {
+            self.table.set_max(max_allowed_size);
+        }
+        self.limit = max_allowed_size;
+    }
+
+    /// Sets the most that the header list of one block may have, where each header field counts with the lengths of its
+    /// name and value and 32, as for `SETTINGS_MAX_HEADER_LIST_SIZE`. The Rust crate has no such limit.
+    pub fn set_max_header_list_size(&mut self, max: usize)
+        ensures { self.new ≡ record self.old { max_list = max } }
+    {
+        self.max_list = max;
+    }
+
+    /// The header list of a block, which has to be complete.
+    ///
+    /// After any error but `HeaderListTooLarge`, the dynamic table may not be that of the other side any more, so the
+    /// connection has to end.
+    pub fn decode(&mut self, buf: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DecoderError>
+        ensures decodes {
+            (headers : List specs.Header) → result ≡ Ok headers →
+                (specs.decode self.old.limit self.old.context buf.now ≡ Some (headers, self.new.context))
+                × (specs.table_size headers ≤ self.old.max_list)
+        }
+        ensures refuses {
+            (e : types.decoder-DecoderError) → result ≡ Err e →
+                (specs.decode self.old.limit self.old.context buf.now ≡ None)
+                ⊎ ((headers : List specs.Header)
+                    × (specs.decode self.old.limit self.old.context buf.now ≡ Some (headers, self.new.context))
+                    × (self.old.max_list < specs.table_size headers)
+                    × (e ≡ types.decoder-DecoderError.HeaderListTooLarge))
+        }
+        ensures keeps { (self.new.limit ≡ self.old.limit) × (self.new.max_list ≡ self.old.max_list) }
+        ensures bounded {
+            (specs.table_size self.new.context.table ≤ self.new.context.max)
+            × (self.new.context.max ≤ self.new.limit)
+        }
+    {
+        self.table.laws();
+        let mut headers: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        // What may still come before the list is too large. Once it is, the rest is read only for the table.
+        let mut room = self.max_list;
+        let mut fits = true;
+        let mut at_start = true;
+        let mut i = 0;
+        'octets: while i < buf.len() {
+            let rest = buf.split_at(i).1;
+            let first = rest[0];
+            if first >= 128 {
+                let (index, taken) = decode_integer(rest, 7)?;
+                let (name, value) = match self.table.get(index) {
+                    Some(it) => it,
+                    None => return Err(DecoderError::HeaderIndexOutOfBounds),
+                };
+                fits = keep_copy(&mut headers, &mut room, fits, name, value);
+                at_start = false;
+                i += taken;
+            } else if first >= 64 {
+                let (name, value, taken) = self.literal(rest, 6)?;
+                fits = keep_copy(&mut headers, &mut room, fits, name.as_slice(), value.as_slice());
+                self.table.insert(name, value);
+                at_start = false;
+                i += taken;
+            } else if first >= 32 {
+                if !at_start {
+                    return Err(DecoderError::SizeUpdateNotAtStart);
+                }
+                let (max, taken) = decode_integer(rest, 5)?;
+                if max > self.limit {
+                    return Err(DecoderError::InvalidMaxDynamicSize);
+                }
+                self.table.set_max(max);
+                i += taken;
+            } else {
+                let (name, value, taken) = self.literal(rest, 4)?;
+                fits = keep(&mut headers, &mut room, fits, name, value);
+                at_start = false;
+                i += taken;
+            }
+        }
+        if fits { Ok(headers) } else { Err(DecoderError::HeaderListTooLarge) }
+    }
+
+    /// The name and the value of a literal header field, whose index has a prefix of `prefix_size` bits, and how many
+    /// octets it takes.
+    fn literal(&self, buf: &[u8], prefix_size: u32) -> Result<(Vec<u8>, Vec<u8>, usize), DecoderError>
+        requires { (1 ≤ prefix_size) × (prefix_size ≤ 8) }
+        ensures reads {
+            (it : List ℕ × List ℕ × ℕ) → result ≡ Ok it →
+                (specs.fields prefix_size self.now.context buf.now ≡ Some ((it.0, it.1), drop it.2 buf.now))
+                × (1 ≤ it.2) × (it.2 ≤ length buf.now)
+        }
+        ensures refuses {
+            (e : types.decoder-DecoderError) → result ≡ Err e →
+                specs.fields prefix_size self.now.context buf.now ≡ None
+        }
+    {
+        let (index, start) = decode_integer(buf, prefix_size)?;
+        let after_index = buf.split_at(start).1;
+        let (name, name_end) = if index == 0 {
+            let (name, taken) = decode_string(after_index)?;
+            (name, start + taken)
+        } else {
+            match self.table.get(index) {
+                Some((name, _)) => (name.to_vec(), start),
+                None => return Err(DecoderError::HeaderIndexOutOfBounds),
+            }
+        };
+        let (value, taken) = decode_string(buf.split_at(name_end).1)?;
+        Ok((name, value, name_end + taken))
+    }
+}
+
+/// Adds a copy of a header field to the list, if all of them still fit. `fits` says whether those before do, and the
+/// result whether they do with this one.
+#[inline]
+fn keep_copy(
+    headers: &mut Vec<(Vec<u8>, Vec<u8>)>, room: &mut usize, fits: bool, name: &[u8], value: &[u8],
+) -> bool
+    ensures {
+        (out : List specs.Header) (max : ℕ) → specs.Kept max out fits headers.old room.old →
+            specs.Kept max (out ++ [ (name.now, value.now) ]) result headers.new room.new
+    }
+{
+    if !fits || !takes(room, name, value) {
+        return false;
+    }
+    headers.push((name.to_vec(), value.to_vec()));
+    true
+}
+
+/// The same without a copy
+#[inline]
+fn keep(headers: &mut Vec<(Vec<u8>, Vec<u8>)>, room: &mut usize, fits: bool, name: Vec<u8>, value: Vec<u8>) -> bool
+    ensures {
+        (out : List specs.Header) (max : ℕ) → specs.Kept max out fits headers.old room.old →
+            specs.Kept max (out ++ [ (name, value) ]) result headers.new room.new
+    }
+{
+    if !fits || !takes(room, name.as_slice(), value.as_slice()) {
+        return false;
+    }
+    headers.push((name, value));
+    true
+}
+
+/// Whether a header field with this name and value fits in `room`. If so, that gets smaller.
+#[inline]
+fn takes(room: &mut usize, name: &[u8], value: &[u8]) -> bool
+    ensures fits {
+        result ≡ true → room.old ≡ specs.entry_size (name.now, value.now) + room.new
+    }
+    ensures too_large { result ≡ false → room.old < specs.entry_size (name.now, value.now) }
+{
+    let left = *room;
+    if name.len() > left || value.len() > left - name.len() || left - name.len() - value.len() < 32 {
+        return false;
+    }
+    *room = left - name.len() - value.len() - 32;
+    true
+}
+
+/// The string at the start of `buf`, and how many octets it takes.
+fn decode_string(buf: &[u8]) -> Result<(Vec<u8>, usize), DecoderError>
+    ensures reads {
+        (it : List ℕ × ℕ) → result ≡ Ok it →
+            (specs.string buf.now ≡ Some (it.0, drop it.1 buf.now)) × (1 ≤ it.1) × (it.1 ≤ length buf.now)
+    }
+    ensures refuses { (e : types.decoder-DecoderError) → result ≡ Err e → specs.string buf.now ≡ None }
+{
+    let (len, start) = decode_integer(buf, 7)?;
+    let rest = buf.split_at(start).1;
+    if len > rest.len() {
+        return Err(DecoderError::StringDecodingError(StringDecodingError::NotEnoughOctets));
+    }
+    let data = rest.split_at(len).0;
+    if buf[0] >= 128 {
+        return match huffman::decode(data) {
+            Ok(text) => Ok((text, start + len)),
+            Err(e) => {
+                Err(DecoderError::StringDecodingError(StringDecodingError::HuffmanDecoderError(e)))
+            }
+        };
+    }
+    Ok((data.to_vec(), start + len))
+}

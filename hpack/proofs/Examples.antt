@@ -1,0 +1,698 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Every example of RFC 7541, appendix C, to check the definition itself. The proof checker computes them. Each block is
+-- decoded with the table that the one before it left, and the new table is compared as well.
+--
+-- In C.5 and C.6 the maximum size of the table is 256.
+
+from Rattle.hpack.specs use
+    Context, Header, block, code, code_length, continued, decode, digits, entry, evicted, huffman_table, indexed, integer,
+    integer_code, literal, name, number, representation, size_update, starting, static_table, string, symbols, table_size
+from RattleGenerated.Prelude use List, None, Some, [], ℕ, ◌≡◌, ◌∷◌
+from native.List use get_elem?, get_or
+from std.Path use refl
+
+-- ---- The texts of the examples
+
+-- custom-key
+abbrev t_custom_key : List ℕ
+t_custom_key = [
+  99, 117, 115, 116, 111, 109, 45, 107, 101, 121
+]
+
+-- custom-header
+abbrev t_custom_header : List ℕ
+t_custom_header = [
+  99, 117, 115, 116, 111, 109, 45, 104, 101, 97, 100, 101, 114
+]
+
+-- :path
+abbrev t_path : List ℕ
+t_path = [
+  58, 112, 97, 116, 104
+]
+
+-- /sample/path
+abbrev t_sample_path : List ℕ
+t_sample_path = [
+  47, 115, 97, 109, 112, 108, 101, 47, 112, 97, 116, 104
+]
+
+-- password
+abbrev t_password : List ℕ
+t_password = [
+  112, 97, 115, 115, 119, 111, 114, 100
+]
+
+-- secret
+abbrev t_secret : List ℕ
+t_secret = [
+  115, 101, 99, 114, 101, 116
+]
+
+-- :method
+abbrev t_method : List ℕ
+t_method = [
+  58, 109, 101, 116, 104, 111, 100
+]
+
+-- GET
+abbrev t_get : List ℕ
+t_get = [
+  71, 69, 84
+]
+
+-- :scheme
+abbrev t_scheme : List ℕ
+t_scheme = [
+  58, 115, 99, 104, 101, 109, 101
+]
+
+-- http
+abbrev t_http : List ℕ
+t_http = [
+  104, 116, 116, 112
+]
+
+-- /
+abbrev t_slash : List ℕ
+t_slash = [
+  47
+]
+
+-- :authority
+abbrev t_authority : List ℕ
+t_authority = [
+  58, 97, 117, 116, 104, 111, 114, 105, 116, 121
+]
+
+-- www.example.com
+abbrev t_www_example_com : List ℕ
+t_www_example_com = [
+  119, 119, 119, 46, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109
+]
+
+-- cache-control
+abbrev t_cache_control : List ℕ
+t_cache_control = [
+  99, 97, 99, 104, 101, 45, 99, 111, 110, 116, 114, 111, 108
+]
+
+-- no-cache
+abbrev t_no_cache : List ℕ
+t_no_cache = [
+  110, 111, 45, 99, 97, 99, 104, 101
+]
+
+-- https
+abbrev t_https : List ℕ
+t_https = [
+  104, 116, 116, 112, 115
+]
+
+-- /index.html
+abbrev t_index_html : List ℕ
+t_index_html = [
+  47, 105, 110, 100, 101, 120, 46, 104, 116, 109, 108
+]
+
+-- custom-value
+abbrev t_custom_value : List ℕ
+t_custom_value = [
+  99, 117, 115, 116, 111, 109, 45, 118, 97, 108, 117, 101
+]
+
+-- :status
+abbrev t_status : List ℕ
+t_status = [
+  58, 115, 116, 97, 116, 117, 115
+]
+
+-- 302
+abbrev t_302 : List ℕ
+t_302 = [
+  51, 48, 50
+]
+
+-- private
+abbrev t_private : List ℕ
+t_private = [
+  112, 114, 105, 118, 97, 116, 101
+]
+
+-- date
+abbrev t_date : List ℕ
+t_date = [
+  100, 97, 116, 101
+]
+
+-- Mon, 21 Oct 2013 20:13:21 GMT
+abbrev t_mon_21_oct_2013_20_13_21 : List ℕ
+t_mon_21_oct_2013_20_13_21 = [
+  77, 111, 110, 44, 32, 50, 49, 32, 79, 99, 116, 32, 50, 48, 49, 51, 32, 50, 48, 58, 49, 51, 58, 50, 49, 32, 71, 77,
+  84
+]
+
+-- location
+abbrev t_location : List ℕ
+t_location = [
+  108, 111, 99, 97, 116, 105, 111, 110
+]
+
+-- https://www.example.com
+abbrev t_https_www_example_com : List ℕ
+t_https_www_example_com = [
+  104, 116, 116, 112, 115, 58, 47, 47, 119, 119, 119, 46, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109
+]
+
+-- 307
+abbrev t_307 : List ℕ
+t_307 = [
+  51, 48, 55
+]
+
+-- 200
+abbrev t_200 : List ℕ
+t_200 = [
+  50, 48, 48
+]
+
+-- Mon, 21 Oct 2013 20:13:22 GMT
+abbrev t_mon_21_oct_2013_20_13_22 : List ℕ
+t_mon_21_oct_2013_20_13_22 = [
+  77, 111, 110, 44, 32, 50, 49, 32, 79, 99, 116, 32, 50, 48, 49, 51, 32, 50, 48, 58, 49, 51, 58, 50, 50, 32, 71, 77,
+  84
+]
+
+-- content-encoding
+abbrev t_content_encoding : List ℕ
+t_content_encoding = [
+  99, 111, 110, 116, 101, 110, 116, 45, 101, 110, 99, 111, 100, 105, 110, 103
+]
+
+-- gzip
+abbrev t_gzip : List ℕ
+t_gzip = [
+  103, 122, 105, 112
+]
+
+-- set-cookie
+abbrev t_set_cookie : List ℕ
+t_set_cookie = [
+  115, 101, 116, 45, 99, 111, 111, 107, 105, 101
+]
+
+-- foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1
+abbrev t_foo_asdjkhqkbzxoqweopiua : List ℕ
+t_foo_asdjkhqkbzxoqweopiua = [
+  102, 111, 111, 61, 65, 83, 68, 74, 75, 72, 81, 75, 66, 90, 88, 79, 81, 87, 69, 79, 80, 73, 85, 65, 88, 81, 87, 69,
+  79, 73, 85, 59, 32, 109, 97, 120, 45, 97, 103, 101, 61, 51, 54, 48, 48, 59, 32, 118, 101, 114, 115, 105, 111, 110,
+  61, 49
+]
+
+-- ---- C.1: integers
+
+pub c_1_10 : integer 5 [ 10 ] ≡ Some (10, [])
+unfolding integer continued
+c_1_10 = refl
+
+pub c_1_10_written : integer_code 5 0 10 ≡ [ 10 ]
+unfolding digits
+c_1_10_written = refl
+
+pub c_1_1337 : integer 5 [ 31, 154, 10 ] ≡ Some (1337, [])
+unfolding integer continued
+c_1_1337 = refl
+
+pub c_1_1337_written : integer_code 5 0 1337 ≡ [ 31, 154, 10 ]
+unfolding digits
+c_1_1337_written = refl
+
+pub c_1_42 : integer 8 [ 42 ] ≡ Some (42, [])
+unfolding integer continued
+c_1_42 = refl
+
+pub c_1_42_written : integer_code 8 0 42 ≡ [ 42 ]
+unfolding digits
+c_1_42_written = refl
+
+-- ---- C.2 to C.6: header blocks
+
+-- C.2.1: Literal Header Field with Indexing
+pub c_2_1 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      64, 10, 99, 117, 115, 116, 111, 109, 45, 107, 101, 121, 13, 99, 117, 115, 116, 111, 109, 45, 104, 101, 97, 100,
+      101, 114
+    ]
+  ≡ Some (
+    [
+      (t_custom_key, t_custom_header)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_custom_key, t_custom_header)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_2_1 = refl
+
+-- C.2.2: Literal Header Field without Indexing
+pub c_2_2 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      4, 12, 47, 115, 97, 109, 112, 108, 101, 47, 112, 97, 116, 104
+    ]
+  ≡ Some (
+    [
+      (t_path, t_sample_path)
+    ],
+    record {
+      max = 4096;
+      table =
+        [];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_2_2 = refl
+
+-- C.2.3: Literal Header Field Never Indexed
+pub c_2_3 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      16, 8, 112, 97, 115, 115, 119, 111, 114, 100, 6, 115, 101, 99, 114, 101, 116
+    ]
+  ≡ Some (
+    [
+      (t_password, t_secret)
+    ],
+    record {
+      max = 4096;
+      table =
+        [];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_2_3 = refl
+
+-- C.2.4: Indexed Header Field
+pub c_2_4 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      130
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get)
+    ],
+    record {
+      max = 4096;
+      table =
+        [];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_2_4 = refl
+
+-- C.3.1: First Request
+pub c_3_1 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      130, 134, 132, 65, 15, 119, 119, 119, 46, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_http), (t_path, t_slash), (t_authority, t_www_example_com)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_3_1 = refl
+
+-- C.3.2: Second Request
+pub c_3_2 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [
+          (t_authority, t_www_example_com)
+        ];
+    })
+    [
+      130, 134, 132, 190, 88, 8, 110, 111, 45, 99, 97, 99, 104, 101
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_http), (t_path, t_slash), (t_authority, t_www_example_com),
+      (t_cache_control, t_no_cache)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_3_2 = refl
+
+-- C.3.3: Third Request
+pub c_3_3 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [
+          (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    })
+    [
+      130, 135, 133, 191, 64, 10, 99, 117, 115, 116, 111, 109, 45, 107, 101, 121, 12, 99, 117, 115, 116, 111, 109,
+      45, 118, 97, 108, 117, 101
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_https), (t_path, t_index_html), (t_authority, t_www_example_com),
+      (t_custom_key, t_custom_value)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_custom_key, t_custom_value), (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_3_3 = refl
+
+-- C.4.1: First Request
+pub c_4_1 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [];
+    })
+    [
+      130, 134, 132, 65, 140, 241, 227, 194, 229, 242, 58, 107, 160, 171, 144, 244, 255
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_http), (t_path, t_slash), (t_authority, t_www_example_com)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_4_1 = refl
+
+-- C.4.2: Second Request
+pub c_4_2 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [
+          (t_authority, t_www_example_com)
+        ];
+    })
+    [
+      130, 134, 132, 190, 88, 134, 168, 235, 16, 100, 156, 191
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_http), (t_path, t_slash), (t_authority, t_www_example_com),
+      (t_cache_control, t_no_cache)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_4_2 = refl
+
+-- C.4.3: Third Request
+pub c_4_3 :
+  decode 4096
+    (record {
+      max = 4096;
+      table =
+        [
+          (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    })
+    [
+      130, 135, 133, 191, 64, 136, 37, 168, 73, 233, 91, 169, 125, 127, 137, 37, 168, 73, 233, 91, 184, 232, 180, 191
+    ]
+  ≡ Some (
+    [
+      (t_method, t_get), (t_scheme, t_https), (t_path, t_index_html), (t_authority, t_www_example_com),
+      (t_custom_key, t_custom_value)
+    ],
+    record {
+      max = 4096;
+      table =
+        [
+          (t_custom_key, t_custom_value), (t_cache_control, t_no_cache), (t_authority, t_www_example_com)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_4_3 = refl
+
+-- C.5.1: First Response
+pub c_5_1 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [];
+    })
+    [
+      72, 3, 51, 48, 50, 88, 7, 112, 114, 105, 118, 97, 116, 101, 97, 29, 77, 111, 110, 44, 32, 50, 49, 32, 79, 99,
+      116, 32, 50, 48, 49, 51, 32, 50, 48, 58, 49, 51, 58, 50, 49, 32, 71, 77, 84, 110, 23, 104, 116, 116, 112, 115,
+      58, 47, 47, 119, 119, 119, 46, 101, 120, 97, 109, 112, 108, 101, 46, 99, 111, 109
+    ]
+  ≡ Some (
+    [
+      (t_status, t_302), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_21),
+      (t_location, t_https_www_example_com)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21), (t_cache_control, t_private),
+          (t_status, t_302)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_5_1 = refl
+
+-- C.5.2: Second Response
+pub c_5_2 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [
+          (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21), (t_cache_control, t_private),
+          (t_status, t_302)
+        ];
+    })
+    [
+      72, 3, 51, 48, 55, 193, 192, 191
+    ]
+  ≡ Some (
+    [
+      (t_status, t_307), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_21),
+      (t_location, t_https_www_example_com)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_status, t_307), (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21),
+          (t_cache_control, t_private)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_5_2 = refl
+
+-- C.5.3: Third Response
+pub c_5_3 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [
+          (t_status, t_307), (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21),
+          (t_cache_control, t_private)
+        ];
+    })
+    [
+      136, 193, 97, 29, 77, 111, 110, 44, 32, 50, 49, 32, 79, 99, 116, 32, 50, 48, 49, 51, 32, 50, 48, 58, 49, 51,
+      58, 50, 50, 32, 71, 77, 84, 192, 90, 4, 103, 122, 105, 112, 119, 56, 102, 111, 111, 61, 65, 83, 68, 74, 75, 72,
+      81, 75, 66, 90, 88, 79, 81, 87, 69, 79, 80, 73, 85, 65, 88, 81, 87, 69, 79, 73, 85, 59, 32, 109, 97, 120, 45,
+      97, 103, 101, 61, 51, 54, 48, 48, 59, 32, 118, 101, 114, 115, 105, 111, 110, 61, 49
+    ]
+  ≡ Some (
+    [
+      (t_status, t_200), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_22),
+      (t_location, t_https_www_example_com), (t_content_encoding, t_gzip), (t_set_cookie, t_foo_asdjkhqkbzxoqweopiua)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_set_cookie, t_foo_asdjkhqkbzxoqweopiua), (t_content_encoding, t_gzip),
+          (t_date, t_mon_21_oct_2013_20_13_22)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem?
+c_5_3 = refl
+
+-- C.6.1: First Response
+pub c_6_1 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [];
+    })
+    [
+      72, 130, 100, 2, 88, 133, 174, 195, 119, 26, 75, 97, 150, 208, 122, 190, 148, 16, 84, 212, 68, 168, 32, 5, 149,
+      4, 11, 129, 102, 224, 130, 166, 45, 27, 255, 110, 145, 157, 41, 173, 23, 24, 99, 199, 143, 11, 151, 200, 233,
+      174, 130, 174, 67, 211
+    ]
+  ≡ Some (
+    [
+      (t_status, t_302), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_21),
+      (t_location, t_https_www_example_com)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21), (t_cache_control, t_private),
+          (t_status, t_302)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_6_1 = refl
+
+-- C.6.2: Second Response
+pub c_6_2 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [
+          (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21), (t_cache_control, t_private),
+          (t_status, t_302)
+        ];
+    })
+    [
+      72, 131, 100, 14, 255, 193, 192, 191
+    ]
+  ≡ Some (
+    [
+      (t_status, t_307), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_21),
+      (t_location, t_https_www_example_com)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_status, t_307), (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21),
+          (t_cache_control, t_private)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_6_2 = refl
+
+-- C.6.3: Third Response
+pub c_6_3 :
+  decode 256
+    (record {
+      max = 256;
+      table =
+        [
+          (t_status, t_307), (t_location, t_https_www_example_com), (t_date, t_mon_21_oct_2013_20_13_21),
+          (t_cache_control, t_private)
+        ];
+    })
+    [
+      136, 193, 97, 150, 208, 122, 190, 148, 16, 84, 212, 68, 168, 32, 5, 149, 4, 11, 129, 102, 224, 132, 166, 45,
+      27, 255, 192, 90, 131, 155, 217, 171, 119, 173, 148, 231, 130, 29, 215, 242, 230, 199, 179, 53, 223, 223, 205,
+      91, 57, 96, 213, 175, 39, 8, 127, 54, 114, 193, 171, 39, 15, 181, 41, 31, 149, 135, 49, 96, 101, 192, 3, 237,
+      78, 229, 177, 6, 61, 80, 7
+    ]
+  ≡ Some (
+    [
+      (t_status, t_200), (t_cache_control, t_private), (t_date, t_mon_21_oct_2013_20_13_22),
+      (t_location, t_https_www_example_com), (t_content_encoding, t_gzip), (t_set_cookie, t_foo_asdjkhqkbzxoqweopiua)
+    ],
+    record {
+      max = 256;
+      table =
+        [
+          (t_set_cookie, t_foo_asdjkhqkbzxoqweopiua), (t_content_encoding, t_gzip),
+          (t_date, t_mon_21_oct_2013_20_13_22)
+        ];
+    }
+  )
+unfolding block representation indexed literal size_update name string integer continued entry static_table evicted get_elem? symbols starting number huffman_table get_or
+c_6_3 = refl

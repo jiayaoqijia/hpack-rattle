@@ -1,0 +1,105 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.hpack.crate.given {𝓁} as asked_for
+use Rattle.hpack.types
+from Rattle.hpack.specs use
+    AllShort, Context, Follows, Header, block, code, code_length, codes, continued, entry, evicted, huffman, is_nil, number,
+    plain, table_size
+from Rattle.hpack.crate.proofs.Writing use Wrote
+from Rattle.hpack.crate.proofs.Blocks use Decoded
+from Rattle.hpack.crate.proofs.Sending use Sent
+from Rattle.hpack.specs.Internal use after_digits, ends, prefixed, rest_of, tail, with_low
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+abbrev pub integer-decode_integer : asked_for.integer-decode_integer-given
+integer-decode_integer = record {
+  octets = λ now.
+    (1 ≤ now.i) × (now.i ≤ 4) × (now.i ≤ length now.buf.now) × (now.scale ≡ 128 ^ (now.i - 1)) × (now.value < now.scale)
+    × (continued 4 (drop 1 now.buf.now) ≡ with_low now.value now.scale (continued (5 - now.i) (drop now.i now.buf.now)));
+  octets-measure = λ now. length now.buf - now.i;
+}
+
+abbrev pub encoder-encode_integer_into : asked_for.encoder-encode_integer_into-given
+encoder-encode_integer_into = record {
+  digits = λ now.
+    (most : ℕ) × (now.left < 128 ^ (most + 1))
+    × (now.writer.old ++ after_digits most now.left ≡ now.writer-initial.old ++ after_digits 9 now.left-initial);
+  digits-measure = λ now. now.left;
+}
+
+abbrev pub huffman-decode : asked_for.huffman-decode-given
+huffman-decode = record {
+  symbols = λ now.
+    (now.i ≤ length now.buf.now) × (now.bits < 2 ^ now.count) × (now.count ≤ 37)
+    × (huffman now.buf.now ≡ prefixed now.text (tail now.count now.bits (drop now.i now.buf.now)));
+  symbols-measure = λ now. now.count + 8 * (length now.buf - now.i);
+  fill = λ now.
+    (now.i ≤ length now.buf.now) × (now.bits < 2 ^ now.count) × (now.count ≤ 37)
+    × (now.count + 8 * (length now.buf.now - now.i) ≡ now.count-initial + 8 * (length now.buf.now - now.i-initial))
+    × (huffman now.buf.now ≡ prefixed now.text (tail now.count now.bits (drop now.i now.buf.now)));
+  fill-measure = λ now. length now.buf - now.i;
+}
+
+abbrev pub huffman-first_symbol : asked_for.huffman-first_symbol-given
+huffman-first_symbol = record {
+  rows = λ now.
+    (now.row ≤ 20) × ((before : ℕ) → suc before ≡ now.row → get_or ends before 0 ≤ now.window);
+  rows-measure = λ now. 20 - now.row;
+}
+
+abbrev pub huffman-encode_into : asked_for.huffman-encode_into-given
+huffman-encode_into = record {
+  symbols = λ now.
+    (now.count < 8) × Wrote now.args.out.old now.out.old now.text.now now.symbols-iterator now.count now.bits;
+  write = λ now.
+    (now.count ≤ 37) × Wrote now.args.out.old now.out.old now.text.now now.symbols-iterator now.count now.bits;
+  write-measure = λ now. now.count;
+}
+
+abbrev pub table-impl-Table-evict : asked_for.table-impl-Table-evict-given
+table-impl-Table-evict = record {
+  entries = λ now.
+    (now.fields_of-self.size ≡ table_size now.fields_of-self.entries)
+    × (evicted now.room now.fields_of-self.entries ≡ evicted now.room now.fields_of-self-initial.entries)
+    × (now.fields_of-self.size ≤ now.fields_of-self.max);
+  entries-measure = λ now. length now.fields_of-self.entries;
+}
+
+abbrev pub table-impl-Table-find : asked_for.table-impl-Table-find-given
+table-impl-Table-find = record {
+  entries = λ now.
+    (1 ≤ now.i) × ((index : ℕ) (same : Bool) → now.same_name ≡ Some (index, same) →
+      (header : Header) × (entry now.fields_of-self.entries index ≡ Some header) × (header.0 ≡ now.name.now)
+      × (same ≡ true → header.1 ≡ now.value.now) × (1 ≤ index));
+  entries-measure = λ now. now.count + 1 - now.i;
+}
+
+abbrev pub decoder-impl-Decoder-decode : asked_for.decoder-impl-Decoder-decode-given
+decoder-impl-Decoder-decode = record {
+  octets = λ now.
+    (now.i ≤ length now.buf.now) × (now.fields_of-self.limit ≡ now.fields_of-self-initial.limit)
+    × (now.fields_of-self.max_list ≡ now.fields_of-self-initial.max_list)
+    × (now.fields_of-self.table.max ≤ now.fields_of-self.limit)
+    × (table_size now.fields_of-self.table.table ≤ now.fields_of-self.table.max)
+    × Decoded now.fields_of-self-initial.limit now.fields_of-self-initial.max_list now.fields_of-self-initial.table
+        now.fields_of-self.table now.buf.now now.i now.at_start now.fits now.headers now.room;
+  octets-measure = λ now. length now.buf - now.i;
+}
+
+abbrev pub encoder-impl-Encoder-encode : asked_for.encoder-impl-Encoder-encode-given
+encoder-impl-Encoder-encode = record {
+  headers = λ now.
+    (now.fields_of-self.pending ≡ None) × (now.fields_of-self.table.max ≡ now.fields_of-self-initial.table.max)
+    × (now.fields_of-self.huffman ≡ now.args.self.old.huffman)
+    × Sent now.args.self.old now.fields_of-self.table now.out now.headers.now now.headers-iterator;
+}

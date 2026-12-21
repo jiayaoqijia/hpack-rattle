@@ -1,0 +1,71 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sends header lists over a connection, and proves that they arrive.
+
+#![targets("x86_64-linux")]
+
+use hpack::decoder::DecoderError;
+use hpack::{Decoder, Encoder};
+
+ghost { from Rattle.hpack.specs use AllShort, Decoding, Encoding, Follows, plain, table_size };
+
+/// Encodes a header list and decodes the block. If the decoder has read all blocks of the encoder so far, and the list
+/// isn't too large for it, then the same list arrives, and the decoder can read the next block too.
+#[total]
+pub fn send(
+    encoder: &mut Encoder, decoder: &mut Decoder, headers: &[(&[u8], &[u8])],
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DecoderError>
+    ensures arrives {
+        Follows encoder.old decoder.old.context → encoder.old.context.max ≤ decoder.old.limit
+        → AllShort (plain headers.now) → table_size (plain headers.now) ≤ decoder.old.max_list
+        → (result ≡ Ok (plain headers.now)) × Follows encoder.new decoder.new.context
+            × (encoder.new.context.max ≤ decoder.new.limit) × (decoder.new.max_list ≡ decoder.old.max_list)
+    }
+{
+    let block = encoder.encode(headers);
+    decoder.decode(block.as_slice())
+}
+
+#[unconfined]
+fn main() {
+    let mut encoder = Encoder::new();
+    let mut decoder = Decoder::new();
+    let request: [(&[u8], &[u8]); 3] = [(b":method", b"GET"), (b":path", b"/"), (b"x-request-id", b"7f3a")];
+
+    // The first block spells out the new name. The second one is three indices.
+    let first = encoder.encode(&request);
+    let second = encoder.encode(&request);
+    assert!(first.len() == 21 && second.as_slice() == [0x82, 0x84, 0xbe]);
+
+    let headers = decoder.decode(first.as_slice()).unwrap();
+    assert!(headers.len() == 3 && headers[2].1.as_slice() == b"7f3a");
+    assert!(decoder.decode(second.as_slice()).unwrap() == headers);
+
+    // The index 63 stands for nothing: the table has one entry.
+    assert!(decoder.decode(&[0xbf]) == Err(DecoderError::HeaderIndexOutOfBounds));
+
+    // The two ends of a connection
+    let mut encoder = Encoder::new();
+    let mut decoder = Decoder::new();
+    encoder.set_huffman(true);
+    for _ in 0..2 {
+        println!("{} header fields arrived", send(&mut encoder, &mut decoder, &request).unwrap().len());
+    }
+
+    // The largest entry that the table takes, and then its index as often as the default limit allows
+    let value = vec![b'x'; 4064];
+    let mut block = Encoder::new().encode(&[(b"", value.as_slice())]);
+    for _ in 0..4095 {
+        block.push(0xbe);
+    }
+    let list = Decoder::new().decode(block.as_slice()).unwrap();
+    println!("{} octets stand for {} header fields", block.len(), list.len());
+
+    // One more, and the list is above 16 MiB.
+    block.push(0xbe);
+    match Decoder::new().decode(block.as_slice()) {
+        Ok(_) => println!("{} octets: taken", block.len()),
+        Err(e) => println!("{} octets: {}", block.len(), e),
+    }
+}

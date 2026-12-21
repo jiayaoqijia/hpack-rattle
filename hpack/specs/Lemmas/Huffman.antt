@@ -1,0 +1,507 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Huffman code: `huffman` gives back what `IsHuffman` says, and nothing else.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from native.Bool use all_below, of_all_below
+from Rattle.hpack.specs.Lemmas.Rows use
+    code_of_front, front_bits, nested_front, pow256, pow-split, rest_bits, two, two_parts_high, two_parts_low
+from Rattle.hpack.specs.Internal use IsHuffman, codes, prefixed, tail
+from Rattle.hpack.specs.Lemmas.Octets use Bytes, bytes-head, bytes-tail, number_below, number_bound, number_push
+from Rattle.hpack.specs.Rfc7541 use EOS, code, code_length, huffman, is_padding, number, starting, symbols
+from Rattle.hpack.specs.Tables use huffman_table
+
+-- ---- The table, which the checker goes through
+
+-- Neither code is how the other one begins.
+abbrev apart : (x y : ℕ × ℕ) → Bool
+apart x y = cond (leb x.1 y.1) (cond (eqb (y.0 / 2 ^ (y.1 - x.1)) x.0) false true)
+    (cond (eqb (x.0 / 2 ^ (x.1 - y.1)) y.0) false true)
+
+abbrev apart_from : ℕ × ℕ → List (ℕ × ℕ) → Bool
+apart_from _ [] = true
+apart_from x (y ∷ rest) = apart x y && apart_from x rest
+
+abbrev distinct : List (ℕ × ℕ) → Bool
+distinct [] = true
+distinct (x ∷ rest) = apart_from x rest && distinct rest
+
+-- A code has 5 to 30 bits, is a number of that many, and is no padding.
+abbrev sound : ℕ × ℕ → Bool
+sound x = leb 5 x.1 && leb x.1 30 && ltb x.0 (2 ^ x.1) && (leb 8 x.1 || ltb (x.0 + 1) (2 ^ x.1))
+
+abbrev all_sound : List (ℕ × ℕ) → Bool
+all_sound [] = true
+all_sound (x ∷ rest) = sound x && all_sound rest
+
+table_distinct : distinct huffman_table ≡ true
+unfolding huffman_table
+table_distinct = refl
+
+table_sound : all_sound huffman_table ≡ true
+unfolding huffman_table
+table_sound = refl
+
+pub table_length : length huffman_table ≡ 257
+unfolding huffman_table
+table_length = refl
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b e = (refl, e)
+both false b e = absurd (grind only e)
+
+sound_at : (codes : List (ℕ × ℕ)) (i : ℕ) (x : ℕ × ℕ) → all_sound codes ≡ true → get_elem? codes i ≡ Some x
+    → sound x ≡ true
+sound_at [] i x _ is = absurd (grind only is)
+sound_at (y ∷ rest) zero x all is =
+    let same : y ≡ x = grind only is in subst (λ z. sound z ≡ true) same (both _ _ all).0
+sound_at (y ∷ rest) (suc i) x all is = sound_at rest i x (both _ _ all).1 (grind only is)
+
+pub entry_of : (symbol : ℕ) → symbol < 257 → get_elem? huffman_table symbol ≡ Some (code symbol, code_length symbol)
+entry_of symbol small = get_elem?-eq-get_or huffman_table (0, 0) (subst (λ n. symbol < n) (sym table_length) small)
+
+abbrev pub Sound : (code length : ℕ) → Type 0
+Sound c l = (5 ≤ l) × (l ≤ 30) × (c < 2 ^ l) × ((8 ≤ l) ⊎ (c + 1 < 2 ^ l))
+
+sound_parts : (c l : ℕ) → sound (c, l) ≡ true → Sound c l
+sound_parts c l e = grind only e
+
+pub code_sound : (symbol : ℕ) → symbol < 257 → Sound (code symbol) (code_length symbol)
+code_sound symbol small =
+    sound_parts (code symbol) (code_length symbol)
+      (sound_at huffman_table symbol (code symbol, code_length symbol) table_sound (entry_of symbol small))
+
+-- ---- One symbol
+
+-- The code of this symbol is how these bits begin.
+abbrev pub Starts : (symbol count bits : ℕ) → Type 0
+Starts symbol count bits =
+    (symbol < 257) × (code_length symbol ≤ count) × (bits / 2 ^ (count - code_length symbol) ≡ code symbol)
+
+abbrev hits : ℕ × ℕ → (count bits : ℕ) → Bool
+hits x count bits = leb x.1 count && eqb (bits / 2 ^ (count - x.1)) x.0
+
+abbrev Hits : ℕ × ℕ → (count bits : ℕ) → Type 0
+Hits x count bits = (x.1 ≤ count) × (bits / 2 ^ (count - x.1) ≡ x.0)
+
+hits_is : (x : ℕ × ℕ) (count bits : ℕ) → Hits x count bits → hits x count bits ≡ true
+hits_is x count bits it =
+    rw ((native.Bool.leb-eq-true_iff x.1 count).1 it.0, (native.Bool.eqb-eq-true_iff (bits / 2 ^ (count - x.1)) x.0).1 it.1) refl
+
+hits_gives : (x : ℕ × ℕ) (count bits : ℕ) → hits x count bits ≡ true → Hits x count bits
+hits_gives x count bits e =
+    let parts = both _ _ e in
+    ((native.Bool.leb-eq-true_iff x.1 count).0 parts.0, (native.Bool.eqb-eq-true_iff (bits / 2 ^ (count - x.1)) x.0).0 parts.1)
+
+not_apart : (x y : ℕ × ℕ) (count bits : ℕ) → apart x y ≡ true → Hits x count bits → Hits y count bits → ⊥
+not_apart x y count bits e hx hy =
+    let cases : (x.1 ≤ y.1) ⊎ (y.1 < x.1) = omega in
+    elim cases [
+      inl le ↦
+        let same : y.0 / 2 ^ (y.1 - x.1) ≡ x.0 =
+          ap (λ n. n / 2 ^ (y.1 - x.1)) (sym hy.1) ∙ nested_front bits count x.1 y.1 le hy.0 ∙ hx.1 in
+        let first : leb x.1 y.1 ≡ true = (native.Bool.leb-eq-true_iff x.1 y.1).1 le in
+        let second : eqb (y.0 / 2 ^ (y.1 - x.1)) x.0 ≡ true = (native.Bool.eqb-eq-true_iff _ _).1 same in
+        let no : apart x y ≡ false = rw (first, second) refl in
+        absurd (cc only (e, no))
+    | inr lt ↦
+        let same : x.0 / 2 ^ (x.1 - y.1) ≡ y.0 =
+          ap (λ n. n / 2 ^ (x.1 - y.1)) (sym hx.1) ∙ nested_front bits count y.1 x.1 omega hx.0 ∙ hy.1 in
+        let first : leb x.1 y.1 ≡ false = (native.Bool.leb-eq-false_iff x.1 y.1).1 lt in
+        let second : eqb (x.0 / 2 ^ (x.1 - y.1)) y.0 ≡ true = (native.Bool.eqb-eq-true_iff _ _).1 same in
+        let no : apart x y ≡ false = rw (first, second) refl in
+        absurd (cc only (e, no))
+    ]
+
+apart_at : (codes : List (ℕ × ℕ)) (i : ℕ) (x y : ℕ × ℕ) → apart_from x codes ≡ true → get_elem? codes i ≡ Some y
+    → apart x y ≡ true
+apart_at [] i x y _ is = absurd (grind only is)
+apart_at (z ∷ rest) zero x y all is =
+    let same : z ≡ y = grind only is in subst (λ w. apart x w ≡ true) same (both _ _ all).0
+apart_at (z ∷ rest) (suc i) x y all is = apart_at rest i x y (both _ _ all).1 (grind only is)
+
+found : (codes : List (ℕ × ℕ)) (i symbol count bits : ℕ) (x : ℕ × ℕ) → distinct codes ≡ true
+    → get_elem? codes i ≡ Some x → Hits x count bits → starting codes symbol count bits ≡ Some (symbol + i)
+unfolding starting
+found [] i symbol count bits x _ is _ = absurd (grind only is)
+found (y ∷ rest) zero symbol count bits x _ is hit =
+    let same : y ≡ x = grind only is in
+    let none : symbol + 0 ≡ symbol = omega in
+    rw (same, hits_is x count bits hit, none) refl
+found (y ∷ rest) (suc i) symbol count bits x all is hit =
+    go (found rest i (suc symbol) count bits x (both _ _ all).1 (grind only is) hit) (hits y count bits) refl
+  where
+    go : starting rest (suc symbol) count bits ≡ Some (suc symbol + i) → (b : Bool) → hits y count bits ≡ b
+        → cond (hits y count bits) (Some symbol) (starting rest (suc symbol) count bits) ≡ Some (symbol + suc i)
+    go later true e = absurd (not_apart y x count bits (apart_at rest i y x (both _ _ all).0 (grind only is))
+      (hits_gives y count bits e) hit)
+    go later false e =
+      let sum : symbol + suc i ≡ suc symbol + i = omega in rw (e, sum) later
+
+only : (codes : List (ℕ × ℕ)) (symbol count bits s : ℕ) → starting codes symbol count bits ≡ Some s
+    → (i : ℕ) × (s ≡ symbol + i) × (x : ℕ × ℕ) × (get_elem? codes i ≡ Some x) × Hits x count bits
+unfolding starting
+only [] symbol count bits s is = absurd (cc only is)
+only (y ∷ rest) symbol count bits s is =
+    go (only rest (suc symbol) count bits s) (hits y count bits) refl
+  where
+    go : (starting rest (suc symbol) count bits ≡ Some s
+          → (i : ℕ) × (s ≡ suc symbol + i) × (x : ℕ × ℕ) × (get_elem? rest i ≡ Some x) × Hits x count bits)
+        → (b : Bool) → hits y count bits ≡ b
+        → (i : ℕ) × (s ≡ symbol + i) × (x : ℕ × ℕ) × (get_elem? (y ∷ rest) i ≡ Some x) × Hits x count bits
+    go _ true e =
+      let same : Some symbol ≡ Some s = sym (rw e refl) ∙ is in
+      let equal : symbol ≡ s = cc only same in
+      (0, omega equal, y, refl, hits_gives y count bits e)
+    go more false e =
+      let later : starting rest (suc symbol) count bits ≡ Some s = sym (rw e refl) ∙ is in
+      let it = more later in
+      (suc it.0, omega it.1, it.2, grind only it.3, it.4)
+
+pub starting_found : (symbol count bits : ℕ) → Starts symbol count bits → starting huffman_table 0 count bits ≡ Some symbol
+starting_found symbol count bits it =
+    found huffman_table symbol 0 count bits (code symbol, code_length symbol) table_distinct (entry_of symbol it.0)
+      (it.1, it.2)
+    ∙ ap Some omega
+
+pub starting_only : (symbol count bits : ℕ) → starting huffman_table 0 count bits ≡ Some symbol → Starts symbol count bits
+starting_only symbol count bits is =
+    let it = only huffman_table 0 count bits symbol is in
+    let same : it.0 ≡ symbol = omega it.1 in
+    let there : get_elem? huffman_table symbol ≡ Some it.2 = subst (λ i. get_elem? huffman_table i ≡ Some it.2) same it.3 in
+    let small : symbol < 257 =
+      subst (λ n. symbol < n) table_length (within huffman_table symbol it.2 there) in
+    let pair : it.2 ≡ (code symbol, code_length symbol) = grind only (there, entry_of symbol small) in
+    (small, subst (λ x. x.1 ≤ count) pair it.4.0,
+      subst (λ x. bits / 2 ^ (count - x.1) ≡ x.0) pair it.4.1)
+  where
+    within : (codes : List (ℕ × ℕ)) (i : ℕ) (x : ℕ × ℕ) → get_elem? codes i ≡ Some x → i < length codes
+    within [] i x is = absurd (grind only is)
+    within (y ∷ rest) zero x _ = omega
+    within (y ∷ rest) (suc i) x is = omega (within rest i x (grind only is))
+
+-- No two codes are how the same bits begin.
+pub one_start : (s t count bits : ℕ) → Starts s count bits → Starts t count bits → s ≡ t
+one_start s t count bits hs ht =
+    let same : Some s ≡ Some t = sym (starting_found s count bits hs) ∙ starting_found t count bits ht in cc only same
+
+-- ---- One symbol of a string, and what is left
+
+pub starting_none : (count bits : ℕ) → ((s : ℕ) → Starts s count bits → ⊥) → starting huffman_table 0 count bits ≡ None
+starting_none count bits never = go (starting huffman_table 0 count bits) refl
+  where
+    go : (it : Option ℕ) → starting huffman_table 0 count bits ≡ it → starting huffman_table 0 count bits ≡ None
+    go None e = e
+    go (Some s) e = absurd (never s (starting_only s count bits e))
+
+pub all_ones : (count bits : ℕ) → is_padding count bits ≡ true → (count < 8) × (bits + 1 ≡ 2 ^ count)
+all_ones count bits e =
+    let parts = both _ _ e in
+    ((native.Bool.ltb-eq-true_iff count 8).0 parts.0, (native.Bool.eqb-eq-true_iff (bits + 1) (2 ^ count)).0 parts.1)
+
+pub padding_is : (count bits : ℕ) → count < 8 → bits + 1 ≡ 2 ^ count → is_padding count bits ≡ true
+padding_is count bits small ones =
+    rw ((native.Bool.ltb-eq-true_iff count 8).1 small, (native.Bool.eqb-eq-true_iff (bits + 1) (2 ^ count)).1 ones) refl
+
+not_true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not_true true never = absurd (never refl)
+not_true false _ = refl
+
+pub no_padding : (count bits : ℕ) → ((count < 8) → bits + 1 ≡ 2 ^ count → ⊥) → is_padding count bits ≡ false
+no_padding count bits never = not_true _ (λ e. let it = all_ones count bits e in never it.0 it.1)
+
+-- Padding has no code in front.
+pub padding_starts_none : (s count bits : ℕ) → Starts s count bits → is_padding count bits ≡ false
+padding_starts_none s count bits it =
+    no_padding count bits (λ small ones.
+      let l = code_length s in
+      let sound = code_sound s it.0 in
+      let split = pow-split l count it.1 in
+      let unit = two (count - l) in
+      let more = two l in
+      let whole : bits ≡ (2 ^ l - 1) * 2 ^ (count - l) + (2 ^ (count - l) - 1) = ones_split bits (2 ^ (count - l)) (2 ^ l) unit more
+        (ones ∙ split) in
+      let front : bits / 2 ^ (count - l) ≡ 2 ^ l - 1 =
+        ap (λ b. b / 2 ^ (count - l)) whole ∙ two_parts_high (2 ^ l - 1) (2 ^ (count - l)) (2 ^ (count - l) - 1) omega in
+      let is : code s ≡ 2 ^ l - 1 = sym it.2 ∙ front in
+      omega (is, sound.3, it.1, small, more))
+  where
+    ones_split : (b q p : ℕ) → 0 < q → 0 < p → b + 1 ≡ q * p → b ≡ (p - 1) * q + (q - 1)
+    ones_split b zero p wrong _ _ = absurd (omega wrong)
+    ones_split b (suc q) zero _ wrong _ = absurd (omega wrong)
+    ones_split b (suc q) (suc p) _ _ e =
+      let less : suc p - 1 ≡ p = omega in
+      let least : suc q - 1 ≡ q = omega in
+      rw (less, least) (omega e)
+
+pub next_symbol : (most count bits s : ℕ) → Starts s count bits → s ≢ EOS
+    → symbols (suc most) count bits
+      ≡ elim (symbols most (count - code_length s) (bits % 2 ^ (count - code_length s))) [
+          None ↦ None | Some rest ↦ Some (s ∷ rest) ]
+unfolding symbols
+next_symbol most count bits s it not_end =
+    let never : eqb s 256 ≡ false = (native.Bool.eqb-eq-false_iff s 256).1 not_end in
+    rw (padding_starts_none s count bits it, starting_found s count bits it, never) refl
+
+pub end_symbol : (most count bits : ℕ) → Starts EOS count bits → symbols (suc most) count bits ≡ None
+unfolding symbols
+end_symbol most count bits it = rw (padding_starts_none EOS count bits it, starting_found EOS count bits it) refl
+
+pub no_symbol : (most count bits : ℕ) → ((s : ℕ) → Starts s count bits → ⊥)
+    → symbols most count bits ≡ cond (is_padding count bits) (Some []) None
+unfolding symbols
+no_symbol zero count bits _ = refl
+no_symbol (suc most) count bits never = rw (starting_none count bits never) refl
+
+-- More steps than bits change nothing.
+pub enough : (m n count bits : ℕ) → count ≤ m → count ≤ n → symbols m count bits ≡ symbols n count bits
+enough zero n count bits hm hn =
+    let never : (s : ℕ) → Starts s count bits → ⊥ = λ s it. omega (it.1, (code_sound s it.0).0) in
+    no_symbol zero count bits never ∙ sym (no_symbol n count bits never)
+enough (suc m) zero count bits hm hn =
+    let never : (s : ℕ) → Starts s count bits → ⊥ = λ s it. omega (it.1, (code_sound s it.0).0) in
+    no_symbol (suc m) count bits never ∙ sym (no_symbol zero count bits never)
+enough (suc m) (suc n) count bits hm hn = go (starting huffman_table 0 count bits) refl (enough m n)
+  where
+    go : (it : Option ℕ) → starting huffman_table 0 count bits ≡ it
+        → ((c b : ℕ) → c ≤ m → c ≤ n → symbols m c b ≡ symbols n c b)
+        → symbols (suc m) count bits ≡ symbols (suc n) count bits
+    go None e _ =
+      let never : (s : ℕ) → Starts s count bits → ⊥ = λ s it. absurd (grind only (e, starting_found s count bits it)) in
+      no_symbol (suc m) count bits never ∙ sym (no_symbol (suc n) count bits never)
+    go (Some s) e ih =
+      let it = starting_only s count bits e in
+      let five = (code_sound s it.0).0 in
+      let cases : (s ≡ 256) ⊎ (s ≢ 256) = omega in
+      elim cases [
+        inl end ↦
+          let its : Starts EOS count bits = subst (λ t. Starts t count bits) end it in
+          end_symbol m count bits its ∙ sym (end_symbol n count bits its)
+      | inr other ↦
+          next_symbol m count bits s it other
+          ∙ rw (ih (count - code_length s) (bits % 2 ^ (count - code_length s)) omega omega) refl
+          ∙ sym (next_symbol n count bits s it other)
+      ]
+
+-- ---- The decoder's window of thirty bits
+
+pub window_long : (count bits l : ℕ) → 30 ≤ count → l ≤ 30
+    → bits / 2 ^ (count - 30) / 2 ^ (30 - l) ≡ bits / 2 ^ (count - l)
+window_long count bits l long small = nested_front bits count l 30 small long
+
+pub window_short : (count bits l : ℕ) → count < 30 → l ≤ count
+    → ((bits + 1) * 2 ^ (30 - count) - 1) / 2 ^ (30 - l) ≡ bits / 2 ^ (count - l)
+window_short count bits l short small =
+    let more = 30 - count in
+    let unit = two more in
+    let whole : (bits + 1) * 2 ^ more - 1 ≡ bits * 2 ^ more + (2 ^ more - 1) = omega unit in
+    let sum : 30 - l ≡ count + more - l = omega in
+    rw (whole, sum) (front_bits bits count more (2 ^ more - 1) l omega small)
+
+-- ---- The octets that the decoder hasn't read
+
+pub fill : (count bits x : ℕ) (rest : List ℕ) → tail count bits (x ∷ rest) ≡ tail (count + 8) (bits * 256 + x) rest
+unfolding number
+fill count bits x rest =
+    let size : count + 8 * suc (length rest) ≡ count + 8 + 8 * length rest = omega in
+    let value : bits * 256 ^ suc (length rest) + (x * 256 ^ length rest + number rest)
+        ≡ (bits * 256 + x) * 256 ^ length rest + number rest =
+      rw (native.Nat.pow-suc 256 (length rest)) omega in
+    rw (size, value) refl
+
+pub starts_whole : (s count bits : ℕ) (rest : List ℕ) → Bytes rest → Starts s count bits
+    → Starts s (count + 8 * length rest) (bits * 256 ^ length rest + number rest)
+starts_whole s count bits rest all it =
+    (it.0, omega it.1,
+      rw (pow256 (length rest))
+        (front_bits bits count (8 * length rest) (number rest) (code_length s) (number_bound rest all) it.1 ∙ it.2))
+
+pub take_symbol : (s count bits : ℕ) (rest : List ℕ) → Bytes rest → Starts s count bits → s ≢ EOS
+    → tail count bits rest ≡ prefixed [ s ] (tail (count - code_length s) (bits % 2 ^ (count - code_length s)) rest)
+take_symbol s count bits rest all it other =
+    let k = 8 * length rest in
+    let l = code_length s in
+    let five = (code_sound s it.0).0 in
+    let total : count + k ≡ suc (count + k - 1) = omega (five, it.1) in
+    let whole = starts_whole s count bits rest all it in
+    let left : count + k - l ≡ count - l + k = omega it.1 in
+    let bits_left : (bits * 256 ^ length rest + number rest) % 2 ^ (count + k - l)
+        ≡ bits % 2 ^ (count - l) * 256 ^ length rest + number rest =
+      rw (pow256 (length rest)) (rest_bits bits count k (number rest) l (number_bound rest all) it.1) in
+    ap (λ n. symbols n (count + k) (bits * 256 ^ length rest + number rest)) total
+    ∙ next_symbol (count + k - 1) (count + k) (bits * 256 ^ length rest + number rest) s whole other
+    ∙ ap (prefixed [ s ])
+        (ap (symbols (count + k - 1) (count + k - l)) bits_left
+          ∙ ap (λ n. symbols (count + k - 1) n (bits % 2 ^ (count - l) * 256 ^ length rest + number rest)) left
+          ∙ enough (count + k - 1) (count - l + k) (count - l + k) _ omega omega)
+
+pub take_end : (count bits : ℕ) (rest : List ℕ) → Bytes rest → Starts EOS count bits → tail count bits rest ≡ None
+take_end count bits rest all it =
+    let k = 8 * length rest in
+    let total : count + k ≡ suc (count + k - 1) = omega ((code_sound EOS it.0).0, it.1) in
+    ap (λ n. symbols n (count + k) (bits * 256 ^ length rest + number rest)) total
+    ∙ end_symbol (count + k - 1) (count + k) _ (starts_whole EOS count bits rest all it)
+
+pub take_none : (count bits : ℕ) → ((s : ℕ) → Starts s count bits → ⊥)
+    → tail count bits [] ≡ cond (is_padding count bits) (Some []) None
+unfolding number
+take_none count bits never =
+    let one : count + 8 * 0 ≡ count = omega in
+    let value : bits * 256 ^ 0 + 0 ≡ bits = omega in
+    rw (one, value) (no_symbol count count bits never)
+
+-- ---- The codes of a string
+
+pub codes_below : (text : List ℕ) → Bytes text → (codes text).1 < 2 ^ (codes text).0
+unfolding codes
+codes_below [] _ = omega
+codes_below (s ∷ rest) all =
+    let small = bytes-head s rest all in
+    let sound = code_sound s omega in
+    let less = codes_below rest (bytes-tail s rest all) in
+    let more = (codes rest).0 in
+    let most : suc (code s) * 2 ^ more ≤ 2 ^ code_length s * 2 ^ more = native.Nat.mul-le-mul_right (2 ^ more) sound.2 in
+    rw (native.Nat.pow-add 2 (code_length s) more) (omega (most, less))
+
+-- How bits are padded
+abbrev pub padded : (bits : ℕ × ℕ) (padding : ℕ) → ℕ
+padded bits padding = bits.1 * 2 ^ padding + (2 ^ padding - 1)
+
+pub padded_below : (bits : ℕ × ℕ) (padding : ℕ) → bits.1 < 2 ^ bits.0 → padded bits padding < 2 ^ (bits.0 + padding)
+padded_below bits padding less =
+    let most : suc bits.1 * 2 ^ padding ≤ 2 ^ bits.0 * 2 ^ padding = native.Nat.mul-le-mul_right (2 ^ padding) less in
+    rw (native.Nat.pow-add 2 bits.0 padding) (omega (most, two padding))
+
+-- The codes and then padding give the string back
+pub codes_read : (most padding : ℕ) (text : List ℕ) → Bytes text → padding < 8 → (codes text).0 + padding ≤ most
+    → symbols most ((codes text).0 + padding) (padded (codes text) padding) ≡ Some text
+unfolding codes
+codes_read most padding [] all small enough_steps =
+    let one : 0 + padding ≡ padding = omega in
+    let value : 0 * 2 ^ padding + (2 ^ padding - 1) ≡ 2 ^ padding - 1 = omega in
+    let ones : 2 ^ padding - 1 + 1 ≡ 2 ^ padding = omega (two padding) in
+    let is = padding_is padding (2 ^ padding - 1) small ones in
+    let never : (s : ℕ) → Starts s padding (2 ^ padding - 1) → ⊥ =
+      λ s it. absurd (cc only (is, padding_starts_none s padding (2 ^ padding - 1) it)) in
+    rw (one, value, no_symbol most padding (2 ^ padding - 1) never, is) refl
+codes_read zero padding (s ∷ rest) all small enough_steps =
+    absurd (omega (enough_steps, (code_sound s (omega (bytes-head s rest all))).0))
+codes_read (suc most) padding (s ∷ rest) all small enough_steps =
+    let byte = bytes-head s rest all in
+    let sound = code_sound s omega in
+    let l = code_length s in
+    let more = codes rest in
+    let below = padded_below more padding (codes_below rest (bytes-tail s rest all)) in
+    let count = l + more.0 + padding in
+    let sum : count - l ≡ more.0 + padding = omega in
+    let value : (code s * 2 ^ more.0 + more.1) * 2 ^ padding + (2 ^ padding - 1)
+        ≡ code s * 2 ^ (more.0 + padding) + padded more padding =
+      rw (native.Nat.pow-add 2 more.0 padding) omega in
+    let starts : Starts s count (code s * 2 ^ (more.0 + padding) + padded more padding) =
+      (omega, omega, rw sum (two_parts_high (code s) (2 ^ (more.0 + padding)) (padded more padding) below)) in
+    let ih = codes_read most padding rest (bytes-tail s rest all) small (omega (enough_steps, sound.0)) in
+    rw (value, next_symbol most count _ s starts (omega byte), sum,
+        two_parts_low (code s) (2 ^ (more.0 + padding)) (padded more padding) below, ih) refl
+
+-- And nothing else gives a string.
+abbrev Coded : (count bits : ℕ) → List ℕ → Type 0
+Coded count bits text =
+    Bytes text × (padding : ℕ) × (padding < 8) × (count ≡ (codes text).0 + padding) × (bits ≡ padded (codes text) padding)
+
+bytes-cons : (s : ℕ) (rest : List ℕ) → s < 256 → Bytes rest → Bytes (s ∷ rest)
+bytes-cons s rest small all zero x is = let same : s ≡ x = grind only is in subst (λ n. n < 256) same small
+bytes-cons s rest small all (suc i) x is = all i x (grind only is)
+
+only_padding : (count bits : ℕ) (text : List ℕ) → is_padding count bits ≡ true → Some [] ≡ Some text → Coded count bits text
+unfolding codes
+only_padding count bits [] pad _ =
+    let it = all_ones count bits pad in
+    ((λ i x is. absurd (grind only is)), count, it.0, omega, omega it.1)
+only_padding count bits (x ∷ rest) _ wrong = absurd (grind only wrong)
+
+after_code : (count bits s : ℕ) (rest : List ℕ) → Starts s count bits → s < 256 → bits < 2 ^ count
+    → Coded (count - code_length s) (bits % 2 ^ (count - code_length s)) rest → Coded count bits (s ∷ rest)
+unfolding codes
+after_code count bits s rest it byte below more =
+    let l = code_length s in
+    let left = count - l in
+    let q = 2 ^ left in
+    let whole : bits ≡ code s * q + bits % q =
+      sym (native.Nat.div-add-mod' bits q) ∙ ap (λ n. n * q + bits % q) it.2 in
+    let power : 2 ^ left ≡ 2 ^ (codes rest).0 * 2 ^ more.1 =
+      ap (λ n. 2 ^ n) more.3 ∙ native.Nat.pow-add 2 (codes rest).0 more.1 in
+    let value : code s * q + bits % q ≡ code s * (2 ^ (codes rest).0 * 2 ^ more.1) + padded (codes rest) more.1 =
+      ap (λ n. code s * n + bits % q) power ∙ ap (λ n. code s * (2 ^ (codes rest).0 * 2 ^ more.1) + n) more.4 in
+    let sum : count ≡ l + (codes rest).0 + more.1 = omega (it.1, more.3) in
+    (bytes-cons s rest byte more.0, more.1, more.2, sum, whole ∙ value ∙ omega (two more.1))
+
+none_or_padding : (count bits : ℕ) (text : List ℕ) → cond (is_padding count bits) (Some []) None ≡ Some text
+    → Coded count bits text
+none_or_padding count bits text = go (is_padding count bits) refl
+  where
+    go : (b : Bool) → is_padding count bits ≡ b → cond (is_padding count bits) (Some []) None ≡ Some text
+        → Coded count bits text
+    go true e is = only_padding count bits text e (sym (rw e refl) ∙ is)
+    go false e is = let wrong : None ≡ Some text = sym (rw e refl) ∙ is in absurd (cc only wrong)
+
+pub symbols_codes : (most count bits : ℕ) (text : List ℕ) → symbols most count bits ≡ Some text → bits < 2 ^ count
+    → Coded count bits text
+unfolding symbols
+symbols_codes zero count bits text is below = none_or_padding count bits text is
+symbols_codes (suc most) count bits text is below =
+    go (starting huffman_table 0 count bits) refl (symbols_codes most)
+  where
+    go : (it : Option ℕ) → starting huffman_table 0 count bits ≡ it
+        → ((c b : ℕ) (t : List ℕ) → symbols most c b ≡ Some t → b < 2 ^ c → Coded c b t)
+        → Coded count bits text
+    go None e _ =
+      let never : (s : ℕ) → Starts s count bits → ⊥ = λ s it. absurd (grind only (e, starting_found s count bits it)) in
+      none_or_padding count bits text (sym (no_symbol (suc most) count bits never) ∙ is)
+    go (Some s) e ih =
+      let it = starting_only s count bits e in
+      let left = count - code_length s in
+      let cases : (s ≡ 256) ⊎ (s ≢ 256) = omega in
+      elim cases [
+        inl end ↦
+          let its : Starts EOS count bits = subst (λ t. Starts t count bits) end it in
+          absurd (cc only (end_symbol most count bits its, is))
+      | inr other ↦
+          rest_of_it it other ih (symbols most left (bits % 2 ^ left)) refl
+      ]
+      where
+        rest_of_it : Starts s count bits → s ≢ 256
+            → ((c b : ℕ) (t : List ℕ) → symbols most c b ≡ Some t → b < 2 ^ c → Coded c b t)
+            → (more : Option (List ℕ)) → symbols most (count - code_length s) (bits % 2 ^ (count - code_length s)) ≡ more
+            → Coded count bits text
+        rest_of_it it other ih None none =
+          absurd (cc only (next_symbol most count bits s it other, none, is))
+        rest_of_it it other ih (Some rest) some_ =
+          let same : text ≡ s ∷ rest = cc only (next_symbol most count bits s it other, some_, is) in
+          subst (Coded count bits) (sym same)
+            (after_code count bits s rest it (omega (it.0, other)) below
+              (ih _ _ rest some_ (native.Nat.mod-lt bits (two (count - code_length s)))))
+
+-- So `huffman` gives a string exactly for its codes with a correct padding.
+pub huffman_reads : (octets text : List ℕ) → Bytes text → IsHuffman octets text → huffman octets ≡ Some text
+huffman_reads octets text all it =
+    rw (it.2, it.3) (codes_read ((codes text).0 + it.0) it.0 text all it.1 omega)
+
+pub huffman_only : (octets text : List ℕ) → Bytes octets → huffman octets ≡ Some text → Bytes text × IsHuffman octets text
+huffman_only octets text all is =
+    let it = symbols_codes (8 * length octets) (8 * length octets) (number octets) text is (number_bound octets all) in
+    (it.0, (it.1, it.2, it.3, it.4))
+
+-- What is refused is the Huffman code of no text.
+pub huffman_refused : (octets text : List ℕ) → huffman octets ≡ None → Bytes text → ¬ (IsHuffman octets text)
+huffman_refused octets text none all it = absurd (cc only (none, huffman_reads octets text all it))

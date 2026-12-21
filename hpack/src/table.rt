@@ -1,0 +1,134 @@
+// Copyright 2026 The hpack-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The dynamic table (sections 2.3 and 4), and the numbering that it shares with the static table.
+
+use crate::tables::STATIC_TABLE;
+use std::collections::VecDeque;
+use std::marker::Model;
+
+/// The dynamic table, the newest entry first. A contract sees its maximum size and its entries.
+#[derive(Drop)]
+pub(crate) struct Table {
+    entries: VecDeque<(Vec<u8>, Vec<u8>)>,
+    size: usize,
+    max: usize,
+
+    ghost counted: { size ≡ specs.table_size entries },
+    ghost fits: { size ≤ max },
+}
+
+impl Model for Table {
+    ghost Value = { specs.Context };
+    ghost Table = { λ entries size max. record { max = max; table = entries } };
+}
+
+impl Table {
+    pub(crate) fn new(max: usize) -> Table
+        ensures { result ≡ record { max = max; table = [] } }
+    {
+        Table { entries: VecDeque::new(), size: 0, max }
+    }
+
+    /// It does nothing, and says what holds of all tables.
+    #[inline(always)]
+    pub(crate) fn laws(&self)
+        ensures { specs.table_size self.now.table ≤ self.now.max }
+    {
+        let _size = self.size;
+    }
+
+    #[inline]
+    pub(crate) fn max(&self) -> usize
+        ensures { result ≡ self.now.max }
+    {
+        self.max
+    }
+
+    /// The header field with this index
+    #[inline]
+    pub(crate) fn get(&self, index: usize) -> Option<(&[u8], &[u8])>
+        ensures found {
+            (it : _) → result ≡ Some it → specs.entry self.now.table index ≡ Some (it.0.now, it.1.now)
+        }
+        ensures missing { result ≡ None → specs.entry self.now.table index ≡ None }
+    {
+        if index == 0 {
+            return None;
+        }
+        if index <= STATIC_TABLE.len() {
+            return Some(STATIC_TABLE[index - 1]);
+        }
+        match self.entries.get(index - 1 - STATIC_TABLE.len()) {
+            Some(entry) => Some((entry.0.as_slice(), entry.1.as_slice())),
+            None => None,
+        }
+    }
+
+    /// Evicts entries until the size is at most `room`.
+    fn evict(&mut self, room: usize)
+        requires { room ≤ self.old.max }
+        ensures {
+            (self.new.max ≡ self.old.max) × (self.new.table ≡ specs.evicted room self.old.table)
+            × (specs.table_size self.new.table ≤ room)
+        }
+    {
+        'entries: while self.size > room {
+            match self.entries.pop_back() {
+                Some((name, value)) => self.size -= name.len() + value.len() + 32,
+                None => break,
+            }
+        }
+    }
+
+    pub(crate) fn set_max(&mut self, max: usize)
+        ensures { self.new ≡ specs.resized max self.old }
+    {
+        if max < self.max {
+            self.evict(max);
+        }
+        self.max = max;
+    }
+
+    /// Adds an entry in front.
+    pub(crate) fn insert(&mut self, name: Vec<u8>, value: Vec<u8>)
+        ensures { self.new ≡ specs.inserted (name, value) self.old }
+    {
+        let max = self.max;
+        if name.len() > max || value.len() > max - name.len() || max - name.len() - value.len() < 32 {
+            self.entries.clear();
+            self.size = 0;
+            return;
+        }
+        let size = name.len() + value.len() + 32;
+        self.evict(max - size);
+        self.entries.push_front((name, value));
+        self.size += size;
+    }
+
+    /// The index of a header field, and whether the value is the same too. As in the Rust crate, that is the first one
+    /// with this name and value, or else the last one with this name.
+    pub(crate) fn find(&self, name: &[u8], value: &[u8]) -> Option<(usize, bool)>
+        ensures {
+            (index : ℕ) (same : Bool) → result ≡ Some (index, same) →
+                (header : specs.Header) × (specs.entry self.now.table index ≡ Some header)
+                × (header.0 ≡ name.now) × (same ≡ true → header.1 ≡ value.now) × (1 ≤ index)
+        }
+    {
+        let mut same_name: Option<(usize, bool)> = None;
+        let mut i = 1;
+        let count = STATIC_TABLE.len() + self.entries.len();
+        'entries: while i <= count {
+            if let Some(entry) = self.get(i) {
+                if entry.0 == name {
+                    if entry.1 == value {
+                        return Some((i, true));
+                    }
+                    same_name = Some((i, false));
+                }
+            }
+            i += 1;
+        }
+        same_name
+    }
+}

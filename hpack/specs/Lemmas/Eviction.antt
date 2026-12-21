@@ -1,0 +1,148 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The dynamic table: what stays after an eviction fits, and nothing more would.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.hpack.specs.Rfc7541 use Header, entry_size, evicted, table_size
+
+test_le : (a b : ℕ) → a ≤ b → leb a b ≡ true
+test_le a b = (native.Bool.leb-eq-true_iff a b).1
+
+test_gt : (a b : ℕ) → b < a → leb a b ≡ false
+test_gt a b = (native.Bool.leb-eq-false_iff a b).1
+
+-- One entry, whether it stays or not
+pub evicted_stays : (max : ℕ) (header : Header) (rest : List Header) → entry_size header ≤ max
+    → evicted max (header ∷ rest) ≡ header ∷ evicted (max - entry_size header) rest
+unfolding evicted
+evicted_stays max header rest fits = rw (test_le (entry_size header) max fits) refl
+
+pub evicted_none : (max : ℕ) (header : Header) (rest : List Header) → max < entry_size header
+    → evicted max (header ∷ rest) ≡ []
+unfolding evicted
+evicted_none max header rest large = rw (test_gt (entry_size header) max large) refl
+
+pub evicted_nil : (max : ℕ) → evicted max [] ≡ []
+unfolding evicted
+evicted_nil _ = refl
+
+pub size_cons : (header : Header) (rest : List Header) → table_size (header ∷ rest) ≡ entry_size header + table_size rest
+unfolding table_size
+size_cons header rest = refl
+
+pub size_nil : table_size [] ≡ 0
+unfolding table_size
+size_nil = refl
+
+-- The size is at most the maximum.
+pub evicted_fits : (max : ℕ) (table : List Header) → table_size (evicted max table) ≤ max
+unfolding evicted table_size
+evicted_fits max [] = omega
+evicted_fits max (header ∷ rest) =
+    let cases : (entry_size header ≤ max) ⊎ (max < entry_size header) = omega in
+    elim cases [
+      inl fits ↦
+        rw (evicted_stays max header rest fits, size_cons header (evicted (max - entry_size header) rest))
+          (omega (evicted_fits (max - entry_size header) rest, fits))
+    | inr large ↦ rw (evicted_none max header rest large, size_nil) omega
+    ]
+
+-- A table that fits stays as it is.
+pub evicted_small : (max : ℕ) (table : List Header) → table_size table ≤ max → evicted max table ≡ table
+evicted_small max [] _ = evicted_nil max
+evicted_small max (header ∷ rest) fits =
+    let size = size_cons header rest in
+    evicted_stays max header rest (omega (size, fits))
+    ∙ ap (λ more. header ∷ more) (evicted_small (max - entry_size header) rest (omega (size, fits)))
+
+-- An eviction after a stricter one, and the other way round
+pub evicted_after : (small max : ℕ) (table : List Header) → small ≤ max → evicted small (evicted max table) ≡ evicted small table
+evicted_after small max [] _ = ap (evicted small) (evicted_nil max)
+evicted_after small max (header ∷ rest) le =
+    let size = entry_size header in
+    let cases : (size ≤ small) ⊎ ((small < size) × (size ≤ max)) ⊎ (max < size) = omega in
+    elim cases [
+      inl fits ↦
+        rw (evicted_stays max header rest (omega (fits, le)),
+            evicted_stays small header (evicted (max - size) rest) fits, evicted_stays small header rest fits,
+            evicted_after (small - size) (max - size) rest (omega le)) refl
+    | inr more ↦ elim more [
+        inl middle ↦
+          rw (evicted_stays max header rest middle.1, evicted_none small header (evicted (max - size) rest) middle.0,
+              evicted_none small header rest middle.0) refl
+      | inr large ↦
+          rw (evicted_none max header rest large, evicted_nil small, evicted_none small header rest (omega (large, le))) refl
+      ]
+    ]
+
+pub evicted_again : (large max : ℕ) (table : List Header) → max ≤ large → evicted large (evicted max table) ≡ evicted max table
+evicted_again large max table le = evicted_small large (evicted max table) (omega (evicted_fits max table, le))
+
+-- What stays is the front of the table, and one entry more would be too large.
+pub evicted_front : (max : ℕ) (table : List Header) → evicted max table ≡ take (length (evicted max table)) table
+evicted_front max [] = rw (evicted_nil max) refl
+evicted_front max (header ∷ rest) =
+    let cases : (entry_size header ≤ max) ⊎ (max < entry_size header) = omega in
+    elim cases [
+      inl fits ↦
+        rw (evicted_stays max header rest fits)
+          (ap (λ more. header ∷ more) (evicted_front (max - entry_size header) rest))
+    | inr large ↦ rw (evicted_none max header rest large) refl
+    ]
+
+pub evicted_longest : (max count : ℕ) (table : List Header) → count ≤ length table → table_size (take count table) ≤ max
+    → count ≤ length (evicted max table)
+evicted_longest max zero table _ _ = omega
+evicted_longest max (suc count) [] some_ _ = absurd (omega some_)
+evicted_longest max (suc count) (header ∷ rest) some_ fits =
+    let size = size_cons header (take count rest) in
+    rw (evicted_stays max header rest (omega (size, fits)))
+      (omega (evicted_longest (max - entry_size header) count rest (omega some_) (omega (size, fits))))
+
+-- ---- From the end, as the code does it
+
+pub size_append : (table : List Header) (last : Header) → table_size (table ++ [ last ]) ≡ table_size table + entry_size last
+unfolding table_size
+size_append [] last = omega
+size_append (header ∷ rest) last = omega (size_append rest last)
+
+pub evicted_last : (max : ℕ) (table : List Header) (last : Header) → max < table_size (table ++ [ last ])
+    → evicted max (table ++ [ last ]) ≡ evicted max table
+evicted_last max [] last large =
+    let size : table_size [ last ] ≡ entry_size last = size_cons last [] ∙ omega size_nil in
+    evicted_none max last [] (omega (size, large)) ∙ sym (evicted_nil max)
+evicted_last max (header ∷ rest) last large =
+    let cases : (entry_size header ≤ max) ⊎ (max < entry_size header) = omega in
+    let size = size_cons header (rest ++ [ last ]) in
+    elim cases [
+      inl fits ↦
+        rw (evicted_stays max header (rest ++ [ last ]) fits, evicted_stays max header rest fits,
+            evicted_last (max - entry_size header) rest last (omega (size, large, fits))) refl
+    | inr too_large ↦ rw (evicted_none max header (rest ++ [ last ]) too_large, evicted_none max header rest too_large) refl
+    ]
+
+pub last_apart : (table : List Header) (last : Header) → get_elem? table (length table - 1) ≡ Some last
+    → table ≡ take (length table - 1) table ++ [ last ]
+last_apart [] last wrong = absurd (cc only wrong)
+last_apart (header ∷ rest) last is =
+    let i = length (header ∷ rest) - 1 in
+    let all : i + 1 ≡ length (header ∷ rest) = omega in
+    sym (native.List.take-length (header ∷ rest)) ∙ ap (λ n. take n (header ∷ rest)) (sym all)
+    ∙ take_next (header ∷ rest) i is
+
+-- Each entry counts 32 at least.
+pub entries_few : (table : List Header) → 32 * length table ≤ table_size table
+unfolding table_size
+entries_few [] = omega
+entries_few (header ∷ rest) = omega (entries_few rest)

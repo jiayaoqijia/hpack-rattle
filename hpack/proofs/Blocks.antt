@@ -1,0 +1,85 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loop of the decoder
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.hpack.specs.Internal use Kept, rest_of
+from Rattle.hpack.specs.Lemmas.Blocks use block_fails, block_nil, block_step
+from Rattle.hpack.specs.Rfc7541 use Context, Header, Step, decode, is_nil, representation, table_size
+
+-- What the decoder knows after `i` octets. `out` are all header fields so far, also those that it doesn't keep because
+-- the list is too large.
+abbrev pub Decoded :
+    (limit max_list : ℕ) (start context : Context) (buf : List ℕ) (i : ℕ) (at_start fits : Bool) (headers : List Header)
+    (room : ℕ)
+    → Type 0
+Decoded limit max_list start context buf i at_start fits headers room =
+    (out : List Header) × (decode limit start buf ≡ rest_of limit context (drop i buf) out) × (at_start ≡ is_nil out)
+    × Kept max_list out fits headers room
+
+pub start : (limit max_list : ℕ) (context : Context) (buf : List ℕ)
+    → Decoded limit max_list context context buf 0 true true [] max_list
+unfolding table_size
+start limit max_list context buf = ([], refl, refl, ((λ _. (refl, omega)), λ wrong. absurd (cc only wrong)))
+
+is_nil_after : (out : List Header) (header : Header) → is_nil (out ++ [ header ]) ≡ false
+is_nil_after [] header = refl
+is_nil_after (x ∷ rest) header = refl
+
+-- A representation of one header field
+pub one_field :
+    (limit max_list : ℕ) (start_ context after : Context) (buf : List ℕ) (i taken : ℕ) (at_start fits fits_after : Bool)
+    (headers headers_after : List Header) (room room_after : ℕ) (header : Header)
+    → Decoded limit max_list start_ context buf i at_start fits headers room
+    → representation limit at_start context (drop i buf) ≡ Some ([ header ], after, drop taken (drop i buf))
+    → ((out : List Header) (max : ℕ) → Kept max out fits headers room
+        → Kept max (out ++ [ header ]) fits_after headers_after room_after)
+    → Decoded limit max_list start_ after buf (i + taken) false fits_after headers_after room_after
+one_field limit max_list start_ context after buf i taken at_start fits fits_after headers headers_after room room_after header it
+    step keeps =
+    let step_ = subst (λ b. representation limit b context (drop i buf) ≡ Some ([ header ], after, drop taken (drop i buf))) it.2 step in
+    (it.0 ++ [ header ],
+      it.1 ∙ block_step limit context (drop i buf) it.0 ([ header ], after, drop taken (drop i buf)) step_
+        ∙ ap (λ l. rest_of limit after l (it.0 ++ [ header ])) (native.List.drop-drop taken i buf),
+      sym (is_nil_after it.0 header), keeps it.0 max_list it.3)
+
+-- A size update
+pub no_field :
+    (limit max_list : ℕ) (start_ context after : Context) (buf : List ℕ) (i taken : ℕ) (at_start fits : Bool)
+    (headers : List Header) (room : ℕ)
+    → Decoded limit max_list start_ context buf i at_start fits headers room
+    → representation limit at_start context (drop i buf) ≡ Some ([], after, drop taken (drop i buf))
+    → Decoded limit max_list start_ after buf (i + taken) at_start fits headers room
+no_field limit max_list start_ context after buf i taken at_start fits headers room it step =
+    let step_ = subst (λ b. representation limit b context (drop i buf) ≡ Some ([], after, drop taken (drop i buf))) it.2 step in
+    (it.0,
+      it.1 ∙ block_step limit context (drop i buf) it.0 ([], after, drop taken (drop i buf)) step_
+        ∙ ap (λ l. rest_of limit after l (it.0 ++ [])) (native.List.drop-drop taken i buf)
+        ∙ ap (rest_of limit after (drop (i + taken) buf)) (append-nil it.0),
+      it.2, it.3)
+
+pub fails :
+    (limit max_list : ℕ) (start_ context : Context) (buf : List ℕ) (i first : ℕ) (at_start fits : Bool) (headers : List Header)
+    (room : ℕ)
+    → Decoded limit max_list start_ context buf i at_start fits headers room → get_elem? (drop i buf) 0 ≡ Some first
+    → representation limit at_start context (drop i buf) ≡ None → decode limit start_ buf ≡ None
+fails limit max_list start_ context buf i first at_start fits headers room it there none =
+    it.1 ∙ block_fails limit context (drop i buf) it.0 first there
+      (subst (λ b. representation limit b context (drop i buf) ≡ None) it.2 none)
+
+pub whole : (limit max_list : ℕ) (start_ context : Context) (buf : List ℕ) (i : ℕ) (at_start fits : Bool) (headers : List Header)
+    (room : ℕ) → (it : Decoded limit max_list start_ context buf i at_start fits headers room) → length buf ≤ i
+    → decode limit start_ buf ≡ Some (it.0, context)
+whole limit max_list start_ context buf i at_start fits headers room it over =
+    it.1 ∙ ap (λ l. rest_of limit context l it.0) (native.List.drop_of_length-le buf over)
+    ∙ block_nil 0 limit context it.0

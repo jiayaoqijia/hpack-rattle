@@ -1,0 +1,119 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Integers with a prefix
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.hpack.specs.Rfc7541 use continued, digits, integer, integer_code
+from Rattle.hpack.specs.Internal use with_low
+from native.List use drop-append, drop-drop
+use native.Nat
+from native.Nat use div-lt_iff_lt-mul, pow-suc
+from native.Bits use bit_and-two-pow-sub-one
+
+-- ---- Reading
+
+pub integer-nil : (bits : ℕ) (octets : List ℕ) → length octets ≡ 0 → integer bits octets ≡ None
+unfolding integer
+integer-nil bits [] _ = refl
+integer-nil bits (x ∷ xs) wrong = absurd (omega wrong)
+
+pub in_prefix : (bits first : ℕ) (octets : List ℕ)
+    → get_elem? octets 0 ≡ Some first → first % 2 ^ bits < 2 ^ bits - 1
+    → integer bits octets ≡ Some (first % 2 ^ bits, drop 1 octets)
+unfolding integer
+in_prefix bits first [] is _ = absurd (cc only is)
+in_prefix bits first (x ∷ rest) is small =
+    let same : x ≡ first = cc only is in
+    rw same (rw (test (first % 2 ^ bits) (2 ^ bits - 1) small) refl)
+  where
+    test : (a b : ℕ) → a < b → ltb a b ≡ true
+    test a b lt = grind only lt
+
+pub past_prefix : (bits first : ℕ) (octets : List ℕ)
+    → get_elem? octets 0 ≡ Some first → 2 ^ bits - 1 ≤ first % 2 ^ bits
+    → integer bits octets ≡ with_low (2 ^ bits - 1) 1 (continued 4 (drop 1 octets))
+unfolding integer
+past_prefix bits first [] is _ = absurd (cc only is)
+past_prefix bits first (x ∷ rest) is large =
+    let same : x ≡ first = cc only is in
+    rw same (rw (test (first % 2 ^ bits) (2 ^ bits - 1) large) (go (2 ^ bits - 1) (continued 4 rest)))
+  where
+    test : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+    test a b le = grind only le
+    go : (full : ℕ) (more : Option (ℕ × List ℕ))
+        → elim more [ None ↦ None | Some it ↦ Some (full + it.0, it.1) ] ≡ with_low full 1 more
+    go full None = refl
+    go full (Some it) = let one : 1 * it.0 ≡ it.0 = omega in rw one refl
+
+pub last_octet : (left octet : ℕ) (rest : List ℕ) → octet < 128
+    → continued (suc left) (octet ∷ rest) ≡ Some (octet, rest)
+unfolding continued
+last_octet left octet rest small =
+    let test : ltb octet 128 ≡ true = grind only small in rw test refl
+
+pub other_octet : (left octet : ℕ) (rest : List ℕ) → 128 ≤ octet
+    → continued (suc left) (octet ∷ rest) ≡ with_low (octet % 128) 128 (continued left rest)
+unfolding continued
+other_octet left octet rest large =
+    let test : ltb octet 128 ≡ false = grind only large in rw test refl
+
+pub nothing_left : (left : ℕ) (octets : List ℕ) → length octets ≡ 0 → continued left octets ≡ None
+unfolding continued
+nothing_left zero octets _ = refl
+nothing_left (suc left) [] _ = refl
+nothing_left (suc left) (x ∷ xs) wrong = absurd (omega wrong)
+
+pub no_more : (octets : List ℕ) → continued 0 octets ≡ None
+unfolding continued
+no_more octets = refl
+
+pub nested : (low scale octet : ℕ) (more : Option (ℕ × List ℕ))
+    → with_low low scale (with_low octet 128 more) ≡ with_low (low + octet * scale) (scale * 128) more
+nested low scale octet None = refl
+nested low scale octet (Some it) =
+    let sum : low + scale * (octet + 128 * it.0) ≡ low + octet * scale + scale * 128 * it.0 = omega in
+    rw sum refl
+
+pub power_next : (i : ℕ) → 1 ≤ i → 128 ^ (i - 1) * 128 ≡ 128 ^ (i + 1 - 1)
+power_next (suc i) _ =
+    let one : suc i + 1 - 1 ≡ suc i = omega in
+    let less : suc i - 1 ≡ i = omega in
+    rw (one, less) (sym (pow-suc 128 i))
+power_next zero wrong = absurd (omega wrong)
+
+pub low_bits : (bits n full : ℕ) → full ≡ 2 ^ bits - 1 → bit_and n full ≡ n % 2 ^ bits
+low_bits bits n full is = rw is (bit_and-two-pow-sub-one bits n)
+
+pub carry : (low scale octet : ℕ) → low < scale → low + octet % 128 * scale < scale * 128
+carry low scale octet small =
+    let most : octet % 128 * scale ≤ 127 * scale = native.Nat.mul-le-mul omega omega in omega (small, most)
+
+-- ---- Writing
+
+pub last_digit : (most value : ℕ) → value < 128 → digits most value ≡ [ value ]
+unfolding digits
+last_digit zero value _ = refl
+last_digit (suc most) value small = let test : ltb value 128 ≡ true = grind only small in rw test refl
+
+pub digits_next : (most value : ℕ) → 128 ≤ value → value < 128 ^ (most + 1)
+    → (less : ℕ) × (value / 128 < 128 ^ (less + 1))
+      × (digits most value ≡ [ value % 128 + 128 ] ++ digits less (value / 128))
+unfolding digits
+digits_next zero value large small = absurd (omega (large, small))
+digits_next (suc less) value large small =
+    let test : ltb value 128 ≡ false = grind only large in
+    let power : 128 ^ (suc less + 1) ≡ 128 ^ (less + 1) * 128 =
+      let one : suc less + 1 ≡ suc (less + 1) = omega in rw one (pow-suc 128 (less + 1)) in
+    (less, omega (small, power), rw test refl)

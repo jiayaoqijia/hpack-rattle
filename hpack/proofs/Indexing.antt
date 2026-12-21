@@ -1,0 +1,77 @@
+-- Copyright 2026 The hpack-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The static table in the code is that of the definition, and one numbering goes over both tables.
+from RattleGenerated.Prelude use ThisTarget
+mod Indexing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+use native.Bits
+use native.Bool
+use native.List
+use native.Nat
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.hpack.crate.contracts {𝓁} use tables-STATIC_TABLE-value
+from Rattle.hpack.specs use plain
+from Rattle.hpack.specs.Rfc7541 use Header, entry
+from Rattle.hpack.specs.Tables use static_table
+from RattleOwnership.References use RefValue
+
+same_table : plain tables-STATIC_TABLE-value ≡ static_table
+unfolding static_table
+same_table = refl
+
+pub static_length : length static_table ≡ 61
+unfolding static_table
+static_length = refl
+
+pub code_length_is : length tables-STATIC_TABLE-value ≡ 61
+code_length_is = refl
+
+plain_at : (list : List (RefValue (List ℕ) × RefValue (List ℕ))) (i : ℕ) (x : RefValue (List ℕ) × RefValue (List ℕ))
+    → get_elem? list i ≡ Some x → get_elem? (plain list) i ≡ Some (x.0.now, x.1.now)
+plain_at [] i x is = absurd (grind only is)
+plain_at (y ∷ rest) zero x is =
+    let same : y ≡ x = grind only is in ap (λ z. Some (z.0.now, z.1.now)) same
+plain_at (y ∷ rest) (suc i) x is = plain_at rest i x (grind only is)
+
+pub no_index : (table : List Header) (index : ℕ) → index ≡ 0 → entry table index ≡ None
+unfolding entry
+no_index table zero _ = refl
+no_index table (suc i) wrong = absurd (omega wrong)
+
+pub static_entry : (table : List Header) (index : ℕ) (x : RefValue (List ℕ) × RefValue (List ℕ)) → index ≢ 0
+    → get_elem? tables-STATIC_TABLE-value (index - 1) ≡ Some x → entry table index ≡ Some (x.0.now, x.1.now)
+unfolding entry
+static_entry table zero x wrong _ = absurd (wrong refl)
+static_entry table (suc i) x _ is =
+    let same : suc i - 1 ≡ i = omega in
+    let there = plain_at tables-STATIC_TABLE-value i x (subst (λ n. get_elem? tables-STATIC_TABLE-value n ≡ Some x) same is) in
+    let its : get_elem? static_table i ≡ Some (x.0.now, x.1.now) = subst (λ t. get_elem? t i ≡ Some (x.0.now, x.1.now)) same_table there in
+    at_front static_table table i (at_bound static_table i its) ∙ its
+
+pub dynamic_entry : (table : List Header) (index : ℕ) → 61 < index
+    → entry table index ≡ get_elem? table (index - 1 - 61)
+unfolding entry
+dynamic_entry table zero wrong = absurd (omega wrong)
+dynamic_entry table (suc i) large = 
+    let same : suc i - 1 - 61 ≡ i - length static_table = omega static_length in
+    at_back static_table table i (i - length static_table) (omega (static_length, large)) ∙ ap (λ n. get_elem? table n) (sym same)
+
+-- What the code gets from the deque
+pub got : (table : List Header) (index place : ℕ) (header : Header) → 61 < index → place ≡ index - 1 - 61
+    → get_elem? table place ≡ Some header → entry table index ≡ Some header
+got table index place header large is there =
+    dynamic_entry table index large ∙ ap (λ n. get_elem? table n) (sym is) ∙ there
+
+pub got_none : (table : List Header) (index place : ℕ) → 61 < index → place ≡ index - 1 - 61
+    → (place < length table → ⊥) → entry table index ≡ None
+got_none table index place large is out =
+    dynamic_entry table index large ∙ ap (λ n. get_elem? table n) (sym is)
+    ∙ get_elem?-eq-none table (omega out)
